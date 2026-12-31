@@ -43,16 +43,23 @@
     var top = '<header class="page"><div class="crumb">' + (d.step > 1 ? '<button class="btn back" data-act="stepBack">' + icon('back') + 'Back</button>' : '') + '<span class="soft">Step ' + at + ' of ' + steps + '</span></div>';
     if (d.step === 1) return top + '<h1>What is this request for?</h1></header><div class="pick two">' +
       pick('side', 'Operation', 'Worship, fellowship, discipleship, ministry and evangelism') + pick('side', 'Administration', 'Rentals, maintenance, transportation, benevolent and office needs') + '</div>';
-    if (d.step === 2) return top + '<h1>' + (d.side === 'Operation' ? 'Which part of operation?' : 'Which part of administration?') + '</h1></header><div class="pick ' + (d.side === 'Operation' ? 'five' : 'three') + '">' + C.ORG[d.side].map(function (g) { return pick('area', g.area, g.purpose); }).join('') + '</div>';
-    if (d.step === 3) return top + '<h1>Which team under ' + d.area + '?</h1></header><div class="pick three">' + C.ORG[d.side].filter(function (g) { return g.area === d.area; })[0].units.map(function (u) { return pick('unit', u, ''); }).join('') + '</div>';
-    return top + '<h1>Request details</h1><p class="path">' + esc(d.side) + ' / ' + esc(d.area) + (d.unit ? ' / ' + esc(d.unit) : '') + '</p></header><form class="card form" data-form="request">' +
+    if (d.step === 2 && d.side === 'Operation') return top + '<h1>Which Ikthus is this for?</h1></header><div class="pick two">' + pick('center', 'Ikthus North (Citymall)', 'City Mall', 'Ikthus North') + pick('center', 'Ikthus South (Robinsons)', 'Robinsons', 'Ikthus South') + '</div>';
+    if (d.step === 2) return top + '<h1>Which part of administration?</h1></header><div class="pick three">' + C.ORG[d.side].map(function (g) { return pick('area', g.area, g.purpose); }).join('') + '</div>';
+    if (d.step === 3) {
+      var group = C.ORG.Operation.filter(function (g) { return g.area === d.area; })[0];
+      return top + '<h1>Where does it belong?</h1><p class="path">Operation / ' + shortCenter(d.center) + '</p></header><form class="card form one" data-form="place">' +
+        '<label>Area<select name="area" required data-change="area"><option value="">Choose one</option>' + C.ORG.Operation.map(function (g) { return '<option value="' + g.area + '"' + (g.area === d.area ? ' selected' : '') + '>' + g.area + ' (' + g.purpose + ')</option>'; }).join('') + '</select></label>' +
+        (group ? '<label>Team under ' + group.area + '<select name="unit" required data-change="unit"><option value="">Choose one</option>' + opts(group.units, d.unit) + '</select></label>' : '') +
+        '<div class="bar"><button class="btn main"' + (d.unit ? '' : ' disabled') + '>Continue</button></div></form>';
+    }
+    return top + '<h1>Request details</h1><p class="path">' + esc(d.side) + (d.side === 'Operation' ? ' / ' + shortCenter(d.center) : '') + ' / ' + esc(d.area) + (d.unit ? ' / ' + esc(d.unit) : '') + '</p></header><form class="card form" data-form="request">' +
       '<fieldset class="seg full"><legend>Did you already pay for this?</legend>' + [['Cash Advance', 'No, I need the cash first', 'Cash advance'], ['Reimbursement', 'Yes, please pay me back', 'Reimbursement, with a photo of the receipt']].map(function (t) { return '<label><input type="radio" name="type" value="' + t[0] + '"' + ((d.type || C.TYPES[0]) === t[0] ? ' checked' : '') + ' data-change="type"><span><b>' + t[1] + '</b><small>' + t[2] + '</small></span></label>'; }).join('') + '</fieldset>' +
       '<label>Amount (₱)<input name="amount" inputmode="decimal" required autocomplete="off" value="' + esc(d.amount) + '"></label>' +
       '<label>What is the money for?<select name="kind" required>' + (C.kindsFor(d.side, d.area).length > 1 ? '<option value="">Choose one</option>' : '') + opts(C.kindsFor(d.side, d.area), d.kind, function (k) { return C.KINDS[k]; }) + '</select></label>' +
       '<label class="full">Description<textarea name="description" rows="3" maxlength="300" required placeholder="Example: Refreshments for Jan 10 and 17">' + esc(d.description) + '</textarea></label>' +
       '<label>Name on the voucher<input name="payee" required maxlength="80" value="' + esc(d.payee || S.me.name) + '"></label>' +
       '<label>Date of activity<input type="date" name="activityDate" required value="' + esc(d.activityDate || S.today) + '"></label>' +
-      '<label>Worship center<select name="center" required><option value="">Choose one</option>' + opts(C.CENTERS, d.center, function (c) { return c === 'N/A' ? 'Not for one center' : c; }) + '</select></label>' +
+      (d.side === 'Operation' ? '<input type="hidden" name="center" value="' + esc(d.center) + '">' : '<label>Worship center<select name="center" required><option value="">Choose one</option>' + opts(C.CENTERS, d.center, function (c) { return c === 'N/A' ? 'Not for one center' : c; }) + '</select></label>') +
       '<div class="full receipts' + (d.type === 'Reimbursement' ? ' must' : '') + '" id="receipts"><span class="lab">Photo of the receipt <i id="need">' + need(d.type) + '</i></span>' + adder(d) + '</div>' +
       '<div class="full bar"><button class="btn main">Send for approval</button></div></form>';
   }
@@ -83,7 +90,8 @@
       document.body.appendChild(c); c.addEventListener('close', stopCamera); c.querySelector('video').srcObject = s; c.showModal();
     }).catch(no);
   }
-  function pick(k, v, sub) { return '<button data-act="pick" data-k="' + k + '" data-v="' + esc(v) + '"><strong>' + esc(v) + '</strong>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</button>'; }
+  function shortCenter(c) { return esc(String(c || '').replace(/ \(.*/, '')); }
+  function pick(k, v, sub, label) { return '<button data-act="pick" data-k="' + k + '" data-v="' + esc(v) + '"><strong>' + esc(label || v) + '</strong>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</button>'; }
   function saveDraft() { var f = document.querySelector('[data-form=request]'); if (f) ['type', 'amount', 'kind', 'description', 'payee', 'activityDate', 'center'].forEach(function (k) { F.draft[k] = f.elements[k].value; }); }
   function readFile(file) {
     return new Promise(function (ok, no) {
@@ -182,7 +190,7 @@
     actions: {
       startNew: function () { F.draft = null; I.go('new'); },
       todo: function (el) { if (el.dataset.view === 'finance') F.tab = el.dataset.tab; else F.atab = 'pending'; I.go(el.dataset.view); },
-      pick: function (el) { var d = F.draft, k = el.dataset.k; if (d[k] !== el.dataset.v) { if (k === 'side') { d.area = d.unit = d.kind = ''; } if (k === 'area') { d.unit = d.kind = ''; } } d[k] = el.dataset.v; d.step = k === 'side' ? 2 : k === 'area' && d.side === 'Operation' ? 3 : 4; I.render(); window.scrollTo(0, 0); },
+      pick: function (el) { var d = F.draft, k = el.dataset.k; if (d[k] !== el.dataset.v) { if (k === 'side') { d.center = d.area = d.unit = d.kind = ''; } if (k === 'area') d.kind = ''; } d[k] = el.dataset.v; d.step = k === 'side' ? 2 : k === 'center' ? 3 : 4; I.render(); window.scrollTo(0, 0); },
       stepBack: function () { saveDraft(); var d = F.draft; d.step = d.step === 4 ? (d.side === 'Operation' ? 3 : 2) : d.step - 1; I.render(); },
       dropFile: function (el) { if (!F.more) saveDraft(); holder().files.splice(Number(el.dataset.i), 1); redraw(); },
       addWeek: function (el) { I.call('week', { id: el.dataset.id, add: true }); }, skipWeek: function (el) { I.call('week', { id: el.dataset.id, skip: el.dataset.d }, function () { I.render(); I.toast('Skipped. It will not be added again.'); }); },
@@ -210,12 +218,15 @@
       formRows: function () { I.call('formRows', {}, function (l) { if (!l.length) return I.toast('There are no open requests in the Google Form list.'); I.dialog('<form data-form="import"><h2>Open Google Form requests</h2><p class="soft">Choose the ones to send for approval.</p><div class="imports">' + l.map(function (f) { return '<label><input type="checkbox" name="s" value="' + esc(f.source) + '"><span><b>' + esc(f.name) + ', ' + peso(f.amount) + '</b><small>' + esc(f.description) + (f.submitted ? '. Sent ' + esc(f.submitted) : '') + '</small></span></label>'; }).join('') + '</div><div class="bar"><button class="btn main">Send for approval</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }); }
     },
     changes: {
+      area: function (el) { var d = F.draft; d.area = el.value; d.unit = d.kind = ''; I.render(); var u = document.querySelector('[name=unit]'); (u || document.querySelector('[name=area]')).focus(); },
+      unit: function (el) { F.draft.unit = el.value; document.querySelector('[data-form=place] .btn.main').disabled = !el.value; },
       type: function (el) { document.getElementById('need').textContent = need(el.value); document.getElementById('receipts').classList.toggle('must', el.value === 'Reimbursement'); },
       files: function (el) { addFiles(el.files); },
       one: function (el) { F.picked[el.dataset.id] = el.checked; I.render(); }, all: function (el) { by(F.tab).forEach(function (r) { F.picked[r.id] = el.checked; }); I.render(); },
       field: function (el) { var p = { id: el.dataset.id }; p[el.dataset.k] = el.value; I.call('edit', p).then(function (d) { if (!d) I.render(); }); }
     },
     forms: {
+      place: function () { if (F.draft.area && F.draft.unit) { F.draft.step = 4; I.render(); window.scrollTo(0, 0); } },
       more: function () { var m = F.more; I.call('addReceipts', m, function () { F.more = null; done('Receipts sent to Finance.')(); }); },
       request: function () {
         saveDraft(); var d = F.draft; if (d.type === 'Reimbursement' && !(d.files || []).length) { document.getElementById('receipts').scrollIntoView({ block: 'center' }); return I.toast('Add a photo of the receipt so you can be paid back.', true); }

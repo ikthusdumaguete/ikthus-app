@@ -4,7 +4,7 @@ The church app of Ikthus Dumaguete. Its first function is **Finance requisition*
 
 ## How it works
 
-1. **Request.** A member signs in with an email code, chooses Operation or Administration, the area and the team, and fills in one short form. It asks whether they already paid: if so it is a reimbursement and needs a photo of the receipt, taken with the camera or uploaded.
+1. **Request.** A member signs in with an email code, chooses Operation (then Ikthus North or South, the area and the team) or Administration, and fills in one short form. It asks whether they already paid: if so it is a reimbursement and needs a photo of the receipt, taken with the camera or uploaded.
 2. **Approve.** The approver gets an email and taps Approve or Decline.
 3. **Prepare.** Finance sees only approved requests. The account is suggested and the fund is General Fund; both can be changed from a list. The app gives the next CV numbers and prints two vouchers on each page.
    Weekly payments set in Settings (Automatic payments) arrive here by themselves, with no request or approval. A week can be skipped, or the next one added, before the voucher is prepared.
