@@ -283,12 +283,15 @@ function prepareYear(year) {
   first = newestSheetNamed('January ' + year + ' Financial Report');
   if (first) { ss = SpreadsheetApp.openById(first.getId()); buildMonths(ss, year); ss.rename(name); return first; }
   var past = newestSheetNamed((year - 1) + ' Financial Report'); if (!past) return null;
-  // Next year is a copy of this year's file, emptied. It gets its real name only once it is complete.
-  var copy = past.makeCopy('(being prepared) ' + name); ss = SpreadsheetApp.openById(copy.getId());
+  var copy = nextYear(past, year); copy.rename(name); carryOver(year); return newestSheetNamed(name);
+}
+// Next year is a copy of this year's file, emptied. It gets its real name only once it is complete.
+function nextYear(past, year) {
+  var copy = past.makeCopy('(being prepared) ' + year + ' Financial Report'), ss = SpreadsheetApp.openById(copy.getId()), i;
   for (i = 0; i < 12; i++) { var sh = ss.getSheetByName(MONTH_NAMES[i] + ' ' + (year - 1)); sh.setName(MONTH_NAMES[i] + ' ' + year); emptyMonth(sh, year + '-' + ('0' + (i + 1)).slice(-2)); }
   var jan = ss.getSheetByName('January ' + year), dec = SpreadsheetApp.openById(past.getId()).getSheetByName('December ' + (year - 1));
-  FUND_COUNTS.forEach(function (r) { jan.getRange(r).setValues(dec.getRange(r).getValues()); });
-  SpreadsheetApp.flush(); ss.rename(name); carryOver(year); return copy;
+  FUND_COUNTS.forEach(function (r) { jan.getRange(r).setValues(dec.getRange(r).getValues()); }); ENDS.forEach(function (e) { jan.getRange(e[0]).setValue(dec.getRange(e[1]).getValue()); });
+  SpreadsheetApp.flush(); return ss;
 }
 function buildMonths(ss, year) {
   var jan = ss.getSheetByName('January ' + year), i, m, sh, before; if (!jan) throw new Error('No January tab');
@@ -296,7 +299,7 @@ function buildMonths(ss, year) {
   for (i = 1; i < 12; i++) {
     m = MONTH_NAMES[i] + ' ' + year; if (ss.getSheetByName(m)) continue;
     before = "'" + MONTH_NAMES[i - 1] + ' ' + year + "'!"; sh = jan.copyTo(ss); emptyMonth(sh, year + '-' + ('0' + (i + 1)).slice(-2));
-    ENDS.forEach(function (e) { sh.getRange(e[0]).setFormula('=' + before + e[1]); });
+    sh.getRange('I3:M50').clearNote(); ENDS.forEach(function (e) { sh.getRange(e[0]).setFormula('=' + before + e[1]); });
     // Fund cash counts repeat last month's until someone counts again and types over them.
     FUND_COUNTS.forEach(function (r) { var g = sh.getRange(r), row = g.getRow(), col = r.replace(/\d.*/, ''), f = []; for (var k = 0; k < g.getNumRows(); k++) f.push(['=N(' + before + col + (row + k) + ')']); g.setFormulas(f); });
     sh.setName(m); SpreadsheetApp.flush();
@@ -313,9 +316,9 @@ function sundayTitles(sh, month) {
 /* Five Sundays at two centers, late counts, online tithes and returns do not fit in 14 rows, so Step 2 gets 24 and Step 3 gets 42. */
 function moreRows(sh) {
   if (!/^=\s*SUM/i.test(sh.getRange('F18').getFormula())) return; // already done
-  if (sh.getRange('A59:G76').getDisplayValues().concat(sh.getRange('A17:F17').getDisplayValues(), sh.getRange('A57:F57').getDisplayValues()).some(function (r) { return r.join('').trim(); })) throw new Error('January has entries where the new rows go');
-  sh.getRange('A18:G58').moveTo(sh.getRange('A28')); sh.getRange('A17:G17').copyTo(sh.getRange('A18:G27'));
-  sh.getRange('A68:G68').moveTo(sh.getRange('A74')); sh.getRange('A67:G67').copyTo(sh.getRange('A68:G73')); SpreadsheetApp.flush();
+  if (sh.getRange('A59:G76').getDisplayValues().concat(sh.getRange('A14:F17').getDisplayValues(), sh.getRange('A56:F57').getDisplayValues()).some(function (r) { return r.join('').trim(); })) throw new Error('January has entries where the new rows go');
+  sh.getRange('A18:G58').moveTo(sh.getRange('A28')); sh.getRange('A14:G14').copyTo(sh.getRange('A15:G27')); // rows with the income dropdown
+  sh.getRange('A68:G68').moveTo(sh.getRange('A74')); sh.getRange('A66:G66').copyTo(sh.getRange('A67:G73')); SpreadsheetApp.flush();
   sh.getRange('F28').setFormula('=SUM(F4:F27)'); sh.getRange('F74').setFormula('=SUM(F32:F73)');
   var f = sh.getRange('I3:M50').getFormulas(); f.forEach(function (r, i) { r.forEach(function (x, j) {
     var y = x.replace(/\$([FG])\$4:\$\1\$\d+/g, '$$$1$$4:$$$1$$27').replace(/\$([FG])\$(?:22|32):\$\1\$\d+/g, '$$$1$$32:$$$1$$73'); if (x && y !== x) sh.getRange(3 + i, 9 + j).setFormula(y); }); });
