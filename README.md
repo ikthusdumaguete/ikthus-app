@@ -49,11 +49,11 @@ People with the Finance role, and anyone added under **Who can see this** on the
 
 From 2027 there is one Google Sheet a year, "<Year> Financial Report", with a tab for each month. Each month begins with the ending balances of the month before. The next year's file is made by itself in December, and January keeps following December's ending balances until someone types another amount there.
 
-Finance enters the total and the envelopes of each Sunday under **Tithes**, for South and North. Several Sundays can be counted together. The count goes into Step 2 of the month in which it was counted, and the description says which Sunday it is from, so a finished month never changes. The Report screen also shows the tithes by Sunday.
+Finance enters the total and the envelopes of each Sunday under **Tithes**, for South and North. Several Sundays can be counted together. Counting by bills and coins fills in the cash count table of that Sunday and adds up the total. The count goes into Step 2 of the month in which it was counted, and the description says which Sunday it is from, so a finished month never changes. The Report screen also shows the tithes by Sunday.
 
 ## Deleting a request
 
-Finance can press **Delete** on any request. It removes the request, its conversation, its receipts and its row in the financial report. The CV numbers after it move down by one, in the app and in the report. **Back to To prepare** keeps the request and only gives up its voucher. A line about each deletion stays in the Log tab of the database.
+Finance can press **Delete** on any request. It removes the request, its conversation, its receipts and its row in the financial report. Vouchers after it that are not released yet move down; released ones keep their numbers. **Back to To prepare** keeps the request and only gives up its voucher. A line about each deletion stays in the Log tab of the database.
 
 ## Protecting a shared email
 

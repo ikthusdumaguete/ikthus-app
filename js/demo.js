@@ -19,7 +19,7 @@ var IkthusDemo = (function () {
       mail: function (to, s, l, id) { mails.push({ to: to, subject: s, lines: l, id: id }); }, sendCode: function (to) { mails.push({ to: [to], subject: 'code' }); },
       saveFile: function (f) { var id = 'f' + (++n); files[id] = f; return { id: id, name: f.name }; }, readFile: function (id) { return files[id]; },
       writeReport: function (e) { if (store.reportFull) return { ok: false, message: 'Step 3 of the report is full.' }; report.push(e); return { ok: true, message: 'Demo report' }; },
-      unwriteReport: function (e) { var i = report.findIndex(function (x) { return String(x.cv) === String(e.cv); }); if (i >= 0) report.splice(i, 1); return { ok: true }; }, renumberReport: function (d, a, b) { report.forEach(function (x) { if (String(x.cv) === String(a)) x.cv = b; }); }, trashFile: function (id) { delete files[id]; }, files: files,
+      unwriteReport: function (e) { var i = report.findIndex(function (x) { return String(x.cv) === String(e.cv); }); if (i >= 0) report.splice(i, 1); return { ok: true }; }, trashFile: function (id) { delete files[id]; }, files: files,
       markSource: function (r, s) { if (r.source) marks.push([r.source, s, r.cvNo]); },
       writeTithes: function (e, before) { if (store.reportFull) return { ok: false, message: 'Step 2 is full.' }; if (before) store.income = store.income.filter(function (x) { return x.sunday !== before.sunday || x.center !== before.center; }); if (e) store.income.push(e); return { ok: true, message: 'Demo report' }; }, income: [],
       readReport: function (m) {
@@ -59,7 +59,7 @@ var IkthusDemo = (function () {
     core.handle('makeVouchers', { ids: [a, b] }, 'finance@demo'); core.handle('release', { ids: [a] }, 'finance@demo');
     core.handle('message', { id: s.tables.Requests[s.tables.Requests.length - 1].id, text: 'Which room are these cables for, and how many do we need?' }, 'approver@demo');
     core.handle('saveTithes', { countedOn: wk(3), countedBy: 'Sample counters', rows: [{ sunday: wk(4), center: 'South', amount: 21400, envelopes: 52 }, { sunday: wk(4), center: 'North', amount: 9850.5, envelopes: 19 }, { sunday: wk(3), center: 'South', amount: 18250, envelopes: 47 }, { sunday: wk(3), center: 'North', amount: 12300, envelopes: 22 }] }, 'finance@demo');
-    core.handle('saveTithes', { countedOn: wk(2), countedBy: 'Sample counters', rows: [{ sunday: wk(2), center: 'South', amount: 16700.25, envelopes: 41 }] }, 'finance@demo');
+    core.handle('saveTithes', { countedOn: wk(2), countedBy: 'Sample counters', rows: [{ sunday: wk(2), center: 'South', envelopes: 41, cash: { 1000: 11, 500: 8, 100: 14, 50: 5, 20: 2, 5: 2, 0.25: 1 } }] }, 'finance@demo');
     core.daily();
     return { store: s, call: function (action, payload, token) { return core.handle(action, payload, token); } };
   }

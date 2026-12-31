@@ -11,7 +11,7 @@ var TABLES = {
   BillMonths: ['id', 'due', 'paid', 'note'],
   Months: ['id', 'readAt', 'data'],
   Messages: ['id', 'requestId', 'at', 'who', 'email', 'team', 'text'],
-  Tithes: ['id', 'sunday', 'center', 'amount', 'envelopes', 'countedOn', 'countedBy', 'savedBy', 'savedAt', 'report', 'reportNote'],
+  Tithes: ['id', 'sunday', 'center', 'amount', 'envelopes', 'countedOn', 'countedBy', 'savedBy', 'savedAt', 'report', 'reportNote', 'cash'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -130,7 +130,7 @@ function googleStore() {
     setSetting: function (k, v) { if (store.list('Settings').some(function (x) { return x.id === k; })) store.update('Settings', k, { value: v }); else store.insert('Settings', { id: k, value: v }); },
     cacheGet: function (k) { return cache.get(k); }, cachePut: function (k, v, s) { cache.put(k, v, s); }, cacheRemove: function (k) { cache.remove(k); },
 
-    unwriteReport: function (e) { var r = unwriteReport(e); follow(e.date); return r; }, renumberReport: renumberReport,
+    unwriteReport: function (e) { var r = unwriteReport(e); follow(e.date); return r; },
     trashFile: function (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { console.error(e); } },
     // A notice that cannot be sent never stops the work itself. Ten emails a day are kept back for sign-in codes.
     mail: function (to, subject, lines, id) {
@@ -244,10 +244,6 @@ function unwriteReport(e) {
   }
   sh.getRange(row, 1, 1, wide).clearContent(); SpreadsheetApp.flush(); return { ok: true };
 }
-function renumberReport(date, from, to) {
-  var book = reportFor(date.slice(0, 7)); if (!book.ss) return;
-  book.sheets.map(stepThree).filter(Boolean).forEach(function (s) { s.rows.forEach(function (r) { if (r.cv === String(from)) s.sheet.getRange(r.row, s.cols.cv).setValue(Number(to)); }); }); SpreadsheetApp.flush();
-}
 
 /* Finds a month's report: its tab in "<Year> Financial Report", or its own file for 2026 and earlier. */
 var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -294,10 +290,44 @@ function writeTithes(e, before) {
     if (!old) ['date', 'account', 'description', 'envelopes', 'amount', 'fund'].forEach(function (k) { try { sh.getRange(row, c[k]).clearContent(); } catch (x) {} });
     console.error(err); return { ok: false, message: book.name + ' did not accept the count: ' + err.message };
   }
-  return { ok: true, message: book.name + ', row ' + row };
+  var note = ''; try { if (e.cash) { if (!fillCash(sh, e, /#gid=/.test(book.url))) note = '. The bills could not be filled in, because there is no empty cash count table'; } else if (before && before.cash) emptyCash(sh, before); SpreadsheetApp.flush(); } catch (err) { console.error(err.stack || err); note = '. The bills could not be filled in'; }
+  return { ok: true, message: book.name + ', row ' + row + note };
+}
+
+/* The cash count tables on the right of the report: a title, a header, twelve bills and coins, and a total. */
+function cashTables(sh) {
+  var rows = Math.min(sh.getLastRow(), 300), v = rows > 14 ? sh.getRange(1, 15, rows, 19).getDisplayValues() : [], out = [];
+  for (var i = 0; i < v.length - 13; i++) for (var j = 0; j < 17; j++) {
+    var m = /^T&O Weekly Cash count\s*\((South|North)\)\s*(.*)$/i.exec(v[i][j].trim()); if (!m || v[i + 1][j].trim() !== 'Denomination') continue;
+    var at = {}, used = false; for (var k = i + 2; k < Math.min(v.length, i + 15); k++) { var d = Number(v[k][j].replace(/[^\d.]/g, '')); if (!v[k][j].trim() || !d) break; at[d] = k + 1; if (Number(v[k][j + 1].replace(/,/g, ''))) used = true; }
+    out.push({ row: i + 1, col: j + 15, center: m[1].toLowerCase(), day: plain(m[2]), extra: /extra/i.test(m[2]), at: at, used: used });
+  }
+  return out;
+}
+function setCash(sh, t, cash) { Object.keys(t.at).forEach(function (d) { var c = sh.getRange(t.at[d], t.col + 1); if (cash && cash[d]) c.setValue(cash[d]); else c.clearContent(); }); }
+function cashFor(sh, e) { var day = plain(IkthusCore.md(e.sunday)); return cashTables(sh).filter(function (t) { return t.center === e.center.toLowerCase() && t.day === day; })[0]; }
+/* A Sunday of this month has its own table. A late Sunday takes an extra table, and one is added below the others when none is left. */
+function fillCash(sh, e, mayAdd) {
+  var t = cashFor(sh, e), side = e.center.toLowerCase(), find = function () { return cashTables(sh).filter(function (x) { return x.center === side && x.extra && !x.used; })[0]; };
+  if (!t) {
+    t = find(); if (!t && mayAdd) { addCashTables(sh); t = find(); }
+    if (!t) return false; sh.getRange(t.row, t.col).setValue('T&O Weekly Cash count (' + e.center + ') ' + IkthusCore.md(e.sunday));
+  }
+  setCash(sh, t, e.cash); return true;
+}
+function emptyCash(sh, e) {
+  var t = cashFor(sh, e); if (!t) return; setCash(sh, t, null);
+  if (e.sunday.slice(0, 7) !== e.countedOn.slice(0, 7)) sh.getRange(t.row, t.col).setValue('T&O Weekly Cash count (' + e.center + ') (extra)');
+}
+function addCashTables(sh) {
+  var last = Math.max.apply(null, cashTables(sh).map(function (t) { return t.row; })), row = last + 16; if (sh.getMaxRows() < row + 20) sh.insertRowsAfter(sh.getMaxRows(), row + 20 - sh.getMaxRows());
+  while (sh.getRange(row, 27, 15, 7).getDisplayValues().some(function (r) { return r.join('').trim(); })) row += 16;
+  sh.getRange(row, 27, 15, 7).breakApart(); sh.getRange('AA52:AG66').copyTo(sh.getRange(row, 27)); sh.getRange(row + 2, 28, 12, 1).clearContent(); sh.getRange(row + 2, 32, 12, 1).clearContent();
+  sh.getRange(row, 27).setValue('T&O Weekly Cash count (South) (extra)'); sh.getRange(row, 31).setValue('T&O Weekly Cash count (North) (extra)'); SpreadsheetApp.flush();
 }
 function clearTithes(e) {
   var book = reportFor(e.countedOn.slice(0, 7)); if (!book.ss) return { ok: true, message: '' };
+  if (e.cash) try { book.sheets.forEach(function (sh) { emptyCash(sh, e); }); } catch (err) { console.error(err.stack || err); }
   book.sheets.map(stepTwo).filter(Boolean).forEach(function (s) { var old = s.at[plain(titheText(e))]; if (old) ['date', 'account', 'description', 'envelopes', 'amount', 'fund'].forEach(function (k) { s.sheet.getRange(old.row, s.cols[k]).clearContent(); }); });
   SpreadsheetApp.flush(); return { ok: true, message: '' };
 }
@@ -339,7 +369,8 @@ function followMonth(sh, before) {
   FUND_COUNTS.forEach(function (r) { var g = sh.getRange(r), row = g.getRow(), col = r.replace(/\d.*/, ''), f = []; for (var k = 0; k < g.getNumRows(); k++) f.push(['=N(' + before + col + (row + k) + ')']); g.setFormulas(f); });
 }
 function emptyMonth(sh, month) {
-  sh.getRange('A4:G27').clearContent(); sh.getRange('A32:G73').clearContent(); SUNDAY_COUNTS.forEach(function (r) { sh.getRange(r).clearContent(); }); sundayTitles(sh, month);
+  sh.getRange('A4:G27').clearContent(); sh.getRange('A32:G73').clearContent(); SUNDAY_COUNTS.forEach(function (r) { sh.getRange(r).clearContent(); });
+  cashTables(sh).filter(function (t) { return t.row > 52; }).forEach(function (t) { setCash(sh, t, null); sh.getRange(t.row, t.col).setValue('T&O Weekly Cash count (' + (t.center === 'south' ? 'South' : 'North') + ') (extra)'); }); sundayTitles(sh, month);
 }
 function sundayTitles(sh, month) {
   var days = IkthusCore.sundays(month);

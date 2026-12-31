@@ -13,7 +13,7 @@ var TABLES = {
   BillMonths: ['id', 'due', 'paid', 'note'],
   Months: ['id', 'readAt', 'data'],
   Messages: ['id', 'requestId', 'at', 'who', 'email', 'team', 'text'],
-  Tithes: ['id', 'sunday', 'center', 'amount', 'envelopes', 'countedOn', 'countedBy', 'savedBy', 'savedAt', 'report', 'reportNote'],
+  Tithes: ['id', 'sunday', 'center', 'amount', 'envelopes', 'countedOn', 'countedBy', 'savedBy', 'savedAt', 'report', 'reportNote', 'cash'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -132,7 +132,7 @@ function googleStore() {
     setSetting: function (k, v) { if (store.list('Settings').some(function (x) { return x.id === k; })) store.update('Settings', k, { value: v }); else store.insert('Settings', { id: k, value: v }); },
     cacheGet: function (k) { return cache.get(k); }, cachePut: function (k, v, s) { cache.put(k, v, s); }, cacheRemove: function (k) { cache.remove(k); },
 
-    unwriteReport: function (e) { var r = unwriteReport(e); follow(e.date); return r; }, renumberReport: renumberReport,
+    unwriteReport: function (e) { var r = unwriteReport(e); follow(e.date); return r; },
     trashFile: function (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { console.error(e); } },
     // A notice that cannot be sent never stops the work itself. Ten emails a day are kept back for sign-in codes.
     mail: function (to, subject, lines, id) {
@@ -246,10 +246,6 @@ function unwriteReport(e) {
   }
   sh.getRange(row, 1, 1, wide).clearContent(); SpreadsheetApp.flush(); return { ok: true };
 }
-function renumberReport(date, from, to) {
-  var book = reportFor(date.slice(0, 7)); if (!book.ss) return;
-  book.sheets.map(stepThree).filter(Boolean).forEach(function (s) { s.rows.forEach(function (r) { if (r.cv === String(from)) s.sheet.getRange(r.row, s.cols.cv).setValue(Number(to)); }); }); SpreadsheetApp.flush();
-}
 
 /* Finds a month's report: its tab in "<Year> Financial Report", or its own file for 2026 and earlier. */
 var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -296,10 +292,44 @@ function writeTithes(e, before) {
     if (!old) ['date', 'account', 'description', 'envelopes', 'amount', 'fund'].forEach(function (k) { try { sh.getRange(row, c[k]).clearContent(); } catch (x) {} });
     console.error(err); return { ok: false, message: book.name + ' did not accept the count: ' + err.message };
   }
-  return { ok: true, message: book.name + ', row ' + row };
+  var note = ''; try { if (e.cash) { if (!fillCash(sh, e, /#gid=/.test(book.url))) note = '. The bills could not be filled in, because there is no empty cash count table'; } else if (before && before.cash) emptyCash(sh, before); SpreadsheetApp.flush(); } catch (err) { console.error(err.stack || err); note = '. The bills could not be filled in'; }
+  return { ok: true, message: book.name + ', row ' + row + note };
+}
+
+/* The cash count tables on the right of the report: a title, a header, twelve bills and coins, and a total. */
+function cashTables(sh) {
+  var rows = Math.min(sh.getLastRow(), 300), v = rows > 14 ? sh.getRange(1, 15, rows, 19).getDisplayValues() : [], out = [];
+  for (var i = 0; i < v.length - 13; i++) for (var j = 0; j < 17; j++) {
+    var m = /^T&O Weekly Cash count\s*\((South|North)\)\s*(.*)$/i.exec(v[i][j].trim()); if (!m || v[i + 1][j].trim() !== 'Denomination') continue;
+    var at = {}, used = false; for (var k = i + 2; k < Math.min(v.length, i + 15); k++) { var d = Number(v[k][j].replace(/[^\d.]/g, '')); if (!v[k][j].trim() || !d) break; at[d] = k + 1; if (Number(v[k][j + 1].replace(/,/g, ''))) used = true; }
+    out.push({ row: i + 1, col: j + 15, center: m[1].toLowerCase(), day: plain(m[2]), extra: /extra/i.test(m[2]), at: at, used: used });
+  }
+  return out;
+}
+function setCash(sh, t, cash) { Object.keys(t.at).forEach(function (d) { var c = sh.getRange(t.at[d], t.col + 1); if (cash && cash[d]) c.setValue(cash[d]); else c.clearContent(); }); }
+function cashFor(sh, e) { var day = plain(IkthusCore.md(e.sunday)); return cashTables(sh).filter(function (t) { return t.center === e.center.toLowerCase() && t.day === day; })[0]; }
+/* A Sunday of this month has its own table. A late Sunday takes an extra table, and one is added below the others when none is left. */
+function fillCash(sh, e, mayAdd) {
+  var t = cashFor(sh, e), side = e.center.toLowerCase(), find = function () { return cashTables(sh).filter(function (x) { return x.center === side && x.extra && !x.used; })[0]; };
+  if (!t) {
+    t = find(); if (!t && mayAdd) { addCashTables(sh); t = find(); }
+    if (!t) return false; sh.getRange(t.row, t.col).setValue('T&O Weekly Cash count (' + e.center + ') ' + IkthusCore.md(e.sunday));
+  }
+  setCash(sh, t, e.cash); return true;
+}
+function emptyCash(sh, e) {
+  var t = cashFor(sh, e); if (!t) return; setCash(sh, t, null);
+  if (e.sunday.slice(0, 7) !== e.countedOn.slice(0, 7)) sh.getRange(t.row, t.col).setValue('T&O Weekly Cash count (' + e.center + ') (extra)');
+}
+function addCashTables(sh) {
+  var last = Math.max.apply(null, cashTables(sh).map(function (t) { return t.row; })), row = last + 16; if (sh.getMaxRows() < row + 20) sh.insertRowsAfter(sh.getMaxRows(), row + 20 - sh.getMaxRows());
+  while (sh.getRange(row, 27, 15, 7).getDisplayValues().some(function (r) { return r.join('').trim(); })) row += 16;
+  sh.getRange(row, 27, 15, 7).breakApart(); sh.getRange('AA52:AG66').copyTo(sh.getRange(row, 27)); sh.getRange(row + 2, 28, 12, 1).clearContent(); sh.getRange(row + 2, 32, 12, 1).clearContent();
+  sh.getRange(row, 27).setValue('T&O Weekly Cash count (South) (extra)'); sh.getRange(row, 31).setValue('T&O Weekly Cash count (North) (extra)'); SpreadsheetApp.flush();
 }
 function clearTithes(e) {
   var book = reportFor(e.countedOn.slice(0, 7)); if (!book.ss) return { ok: true, message: '' };
+  if (e.cash) try { book.sheets.forEach(function (sh) { emptyCash(sh, e); }); } catch (err) { console.error(err.stack || err); }
   book.sheets.map(stepTwo).filter(Boolean).forEach(function (s) { var old = s.at[plain(titheText(e))]; if (old) ['date', 'account', 'description', 'envelopes', 'amount', 'fund'].forEach(function (k) { s.sheet.getRange(old.row, s.cols[k]).clearContent(); }); });
   SpreadsheetApp.flush(); return { ok: true, message: '' };
 }
@@ -341,7 +371,8 @@ function followMonth(sh, before) {
   FUND_COUNTS.forEach(function (r) { var g = sh.getRange(r), row = g.getRow(), col = r.replace(/\d.*/, ''), f = []; for (var k = 0; k < g.getNumRows(); k++) f.push(['=N(' + before + col + (row + k) + ')']); g.setFormulas(f); });
 }
 function emptyMonth(sh, month) {
-  sh.getRange('A4:G27').clearContent(); sh.getRange('A32:G73').clearContent(); SUNDAY_COUNTS.forEach(function (r) { sh.getRange(r).clearContent(); }); sundayTitles(sh, month);
+  sh.getRange('A4:G27').clearContent(); sh.getRange('A32:G73').clearContent(); SUNDAY_COUNTS.forEach(function (r) { sh.getRange(r).clearContent(); });
+  cashTables(sh).filter(function (t) { return t.row > 52; }).forEach(function (t) { setCash(sh, t, null); sh.getRange(t.row, t.col).setValue('T&O Weekly Cash count (' + (t.center === 'south' ? 'South' : 'North') + ') (extra)'); }); sundayTitles(sh, month);
 }
 function sundayTitles(sh, month) {
   var days = IkthusCore.sundays(month);
@@ -513,6 +544,7 @@ var IkthusCore = (function () {
   var STATUS = { pending: 'Waiting for approval', approved: 'With Finance', voucher: 'Voucher ready', released: 'Released', declined: 'Declined', cancelled: 'Cancelled' };
   var ROLES = ['approver', 'finance', 'admin', 'reports'];
   var EDITABLE_SETTINGS = ['preparedBy', 'preparedTitle', 'requestsSheet', 'nextCv'];
+  var DENOMINATIONS = [1000, 500, 200, 100, 50, 20, 10, 5, 1, 0.25, 0.1, 0.05];
   var MAX_FILE = 5 * 1024 * 1024;
 
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -634,10 +666,12 @@ var IkthusCore = (function () {
       };
     }
     // CV numbers carry on from year to year. They never restart by themselves.
+    // A number given up by a deleted voucher is used first.
     function nextCv() {
-      var used = store.list('Requests').filter(function (r) { return r.cvNo; }).map(function (r) { return Number(r.cvNo) + 1; });
-      return Math.max.apply(null, [Number(store.setting('nextCv')) || 1].concat(used));
+      var used = store.list('Requests').filter(function (r) { return r.cvNo; }).map(function (r) { return Number(r.cvNo); }), top = Math.max.apply(null, [Number(store.setting('nextCv')) || 1].concat(used.map(function (n) { return n + 1; })));
+      return freeCvs().filter(function (n) { return n < top && used.indexOf(n) < 0; }).concat(top).sort(function (a, b) { return a - b; })[0];
     }
+    function freeCvs() { return JSON.parse(store.setting('freeCvs') || '[]'); }
 
     /* Signing in */
     pub.requestCode = function (p) {
@@ -807,9 +841,11 @@ var IkthusCore = (function () {
       need(me, 'finance');
       var rows = (p.ids || []).map(find);
       if (!rows.length) fail('Choose at least one voucher.');
+      // The money leaves the fund on the day it was handed over, so that day decides the report month.
+      var on = p.date || store.today(); if (!/^\d{4}-\d{2}-\d{2}$/.test(on) || on > store.today()) fail('Choose the date the cash was given. It cannot be a future date.'); if (on < addDays(store.today(), -60)) fail('That date is too far back. Please check it.');
       rows.forEach(function (r) { if (r.status !== 'voucher') fail(r.id + ' has no voucher yet, or was already released.'); });
       rows.forEach(function (r) {
-        store.update('Requests', r.id, { status: 'released', releasedOn: store.today(), releasedBy: me.name, bills: r.auto ? '' : JSON.stringify(allocations(r)) });
+        store.update('Requests', r.id, { status: 'released', releasedOn: on, releasedBy: me.name, bills: r.auto ? '' : JSON.stringify(allocations(r)) });
         log(me, r.id, 'Released, CV ' + r.cvNo);
         var now = find(r.id); toReport(now); store.markSource(now, 'DISBURSED');
         tellRequester(r, 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' && !r.auto ? ['Please keep your receipts and return them to Finance with any change.'] : []));
@@ -833,7 +869,7 @@ var IkthusCore = (function () {
     };
 
     /* Deleting takes a request out of every place. With p.back, it is only sent back to "To prepare". Either way its CV number is
-       given up and the later ones move down by one, so the numbers have no gap. */
+       given up and the vouchers after it that are not released yet move down, so the numbers have no gap. */
     act.remove = function (me, p) {
       need(me, 'finance');
       var r = find(p.id), cv = Number(r.cvNo) || 0, back = !!p.back;
@@ -851,11 +887,11 @@ var IkthusCore = (function () {
         log(me, '', 'Request deleted', r.id + ', ' + r.payee + ', ' + peso(r.amount) + (cv ? ', CV ' + cv : '') + ', ' + r.status + ': ' + r.description);
       }
       if (cv) {
-        if (Number(store.setting('nextCv')) > cv) store.setSetting('nextCv', String(Number(store.setting('nextCv')) - 1));
-        store.list('Requests').filter(function (x) { return Number(x.cvNo) > cv; }).sort(function (a, b) { return a.cvNo - b.cvNo; }).forEach(function (x) {
-          var now = String(Number(x.cvNo) - 1); if (x.report === 'yes') store.renumberReport(x.releasedOn, x.cvNo, now);
-          store.update('Requests', x.id, { cvNo: now }); log(me, x.id, 'CV ' + x.cvNo + ' became CV ' + now); if (x.status === 'released') store.markSource(find(x.id), x.liquidatedAt ? 'LIQUIDATED' : 'DISBURSED');
+        // Only vouchers that are not released yet move down. Released ones are printed and signed, so they keep their numbers.
+        var open = cv; store.list('Requests').filter(function (x) { return x.status === 'voucher' && Number(x.cvNo) > cv; }).sort(function (a, b) { return a.cvNo - b.cvNo; }).forEach(function (x) {
+          var was = x.cvNo; store.update('Requests', x.id, { cvNo: String(open) }); log(me, x.id, 'CV ' + was + ' became CV ' + open); open = Number(was);
         });
+        var free = freeCvs(); if (free.indexOf(open) < 0) store.setSetting('freeCvs', JSON.stringify(free.concat(open)));
       }
       return snapshot(me);
     };
@@ -978,7 +1014,8 @@ var IkthusCore = (function () {
     /* Sunday tithes. Each Sunday and center is its own count. "sunday" is when it was given, "countedOn" is when it was counted,
        and the money is reported in the month it was counted, so a finished month never changes. */
     var SIDES = ['South', 'North'];
-    function counts() { return store.list('Tithes').map(function (t) { return { id: t.id, sunday: t.sunday, center: t.center, amount: Number(t.amount), envelopes: Number(t.envelopes), countedOn: t.countedOn, countedBy: t.countedBy, savedBy: t.savedBy, report: t.report, reportNote: t.reportNote, none: t.report === 'none' }; }); }
+    function cashOf(t) { try { return t.cash ? JSON.parse(t.cash) : null; } catch (e) { return null; } }
+    function counts() { return store.list('Tithes').map(function (t) { return { id: t.id, sunday: t.sunday, center: t.center, amount: Number(t.amount), envelopes: Number(t.envelopes), countedOn: t.countedOn, countedBy: t.countedBy, savedBy: t.savedBy, report: t.report, reportNote: t.reportNote, cash: cashOf(t), none: t.report === 'none' }; }); }
     function uncounted(list) {
       var from = store.setting('tithesFrom'), have = {}, out = []; if (!from) return out; list.forEach(function (t) { have[t.id] = 1; });
       for (var d = from; d <= store.today(); d = addDays(d, 7)) { var left = SIDES.filter(function (c) { return !have[d + '|' + c]; }); if (left.length) out.push({ sunday: d, centers: left }); }
@@ -986,7 +1023,7 @@ var IkthusCore = (function () {
     }
     act.tithes = function (me) { need(me, 'finance'); var l = counts(); return { list: l.sort(function (a, b) { return a.sunday < b.sunday ? 1 : a.sunday > b.sunday ? -1 : a.center < b.center ? 1 : -1; }), missing: uncounted(l), from: store.setting('tithesFrom') || '' }; };
     function putTithes(t, before) {
-      var res; try { res = store.writeTithes(t.none ? null : { sunday: t.sunday, center: t.center, amount: t.amount, envelopes: t.envelopes, countedOn: t.countedOn }, before); } catch (e) { res = { ok: false, message: e.message }; }
+      var res; try { res = store.writeTithes(t.none ? null : { sunday: t.sunday, center: t.center, amount: t.amount, envelopes: t.envelopes, countedOn: t.countedOn, cash: t.cash || null }, before); } catch (e) { res = { ok: false, message: e.message }; }
       forgetMonth(t.countedOn.slice(0, 7)); if (before) forgetMonth(before.countedOn.slice(0, 7)); return res;
     }
     act.saveTithes = function (me, p) {
@@ -1000,11 +1037,13 @@ var IkthusCore = (function () {
         if (r.sunday > on) fail(where + ': the count cannot be dated before that Sunday.');
         if (r.none) return { id: id, sunday: r.sunday, center: r.center, amount: 0, envelopes: 0, countedOn: on, none: true };
         var env = Number(String(r.envelopes == null ? '' : r.envelopes).replace(/[,\s]/g, '') || NaN), amount; if (!(env >= 0) || env % 1 || env > 5000) fail(where + ': enter the number of envelopes, or 0.');
+        var cash = null, cents = 0; if (r.cash) DENOMINATIONS.forEach(function (d) { var q = String(r.cash[d] == null ? '' : r.cash[d]).replace(/[,\s]/g, ''); if (q === '' || Number(q) === 0) return; if (!/^\d{1,5}$/.test(q)) fail(where + ': the number of ₱' + d + ' must be a whole number.'); (cash = cash || {})[d] = Number(q); cents += Math.round(d * 100) * Number(q); });
+        if (cash) return { id: id, sunday: r.sunday, center: r.center, amount: cents / 100, envelopes: env, countedOn: on, cash: cash };
         try { amount = money(r.amount); } catch (e) { fail(where + ': ' + e.message); }
         return { id: id, sunday: r.sunday, center: r.center, amount: amount, envelopes: env, countedOn: on };
       });
       rows.forEach(function (t) {
-        var was = old[t.id], row = { sunday: t.sunday, center: t.center, amount: String(t.amount), envelopes: String(t.envelopes), countedOn: t.countedOn, countedBy: clean(p.countedBy, 120), savedBy: me.name, savedAt: store.now() };
+        var was = old[t.id], row = { sunday: t.sunday, center: t.center, amount: String(t.amount), envelopes: String(t.envelopes), countedOn: t.countedOn, countedBy: clean(p.countedBy, 120), cash: t.cash ? JSON.stringify(t.cash) : '', savedBy: me.name, savedAt: store.now() };
         var inReport = was && was.report === 'yes' ? was : null, res = t.none && !inReport ? { ok: true } : putTithes(t, inReport);
         // If the old row could not be taken out of the report, the old count is kept so the two still match.
         if (inReport && !res.ok) fail(res.message);
@@ -1110,7 +1149,7 @@ var IkthusCore = (function () {
       if (p.nextCv != null) {
         var n = Number(p.nextCv);
         if (!(n >= 1) || n % 1) fail('The next CV number must be a whole number.');
-        store.setSetting('nextCv', String(n));
+        if (n !== nextCv()) { store.setSetting('nextCv', String(n)); store.setSetting('freeCvs', '[]'); }
         if (nextCv() !== n) fail('CV ' + (nextCv() - 1) + ' is already used, so the next number is ' + nextCv() + '.');
       }
       ['preparedBy', 'preparedTitle', 'requestsSheet'].forEach(function (k) { if (p[k] != null) store.setSetting(k, clean(p[k], 300)); });
@@ -1153,5 +1192,5 @@ var IkthusCore = (function () {
     };
   }
 
-  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, sundays: sundays, addMonths: addMonths, monthIn: monthIn, weekLabel: weekLabel, fullDescription: fullDescription, formFiles: formFiles, md: md, suggestAccount: suggestAccount };
+  return { DENOMINATIONS: DENOMINATIONS, create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, sundays: sundays, addMonths: addMonths, monthIn: monthIn, weekLabel: weekLabel, fullDescription: fullDescription, formFiles: formFiles, md: md, suggestAccount: suggestAccount };
 })();
