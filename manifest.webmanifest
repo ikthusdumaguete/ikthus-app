@@ -1,2 +1,16 @@
-{ "name": "Ikthus", "short_name": "Ikthus", "start_url": "./", "display": "standalone", "background_color": "#f3f7f8", "theme_color": "#03a3b9",
-  "icons": [{ "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png" }] }
+{
+  "id": "/ikthus-app/",
+  "name": "Ikthus",
+  "short_name": "Ikthus",
+  "description": "The Ikthus church app",
+  "start_url": "/ikthus-app/",
+  "scope": "/ikthus-app/",
+  "display": "standalone",
+  "background_color": "#03a3b9",
+  "theme_color": "#03a3b9",
+  "icons": [
+    { "src": "img/ikthus-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "img/ikthus-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "img/ikthus-android-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
