@@ -93,6 +93,15 @@ var IkthusCore = (function () {
     return name + ' for ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' & ' + parts[parts.length - 1] : parts[0]) + ', ' + year;
   }
 
+  /* The wording for vouchers and the report, as the church writes it: "Ikthus South: iSWAAT - Refreshments". */
+  function fullDescription(r) {
+    var center = (String(r.center || '').match(/^Ikthus (North|South)/) || [])[0], d = String(r.description || '');
+    if (r.side !== 'Operation' || r.auto || !center) return d;
+    if (/^\s*(ikthus\s+)?(north|south)\b\s*[:\-]/i.test(d)) return d; // the requester already wrote it
+    var unit = r.unit || r.area, said = d.toLowerCase().indexOf(unit.toLowerCase()) === 0;
+    return center + ': ' + (said ? '' : unit + ' - ') + d;
+  }
+
   function fail(msg) { var e = new Error(msg); e.friendly = true; throw e; }
   function clean(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, max || 200); }
   function money(v) {
@@ -284,7 +293,7 @@ var IkthusCore = (function () {
     };
     function toReport(r) {
       var res;
-      try { res = store.writeReport({ date: r.releasedOn, cv: r.cvNo, account: r.account, description: r.description, amount: Number(r.amount), fund: r.fund }); }
+      try { res = store.writeReport({ date: r.releasedOn, cv: r.cvNo, account: r.account, description: fullDescription(r), amount: Number(r.amount), fund: r.fund }); }
       catch (e) { res = { ok: false, message: e.message }; }
       store.update('Requests', r.id, { report: res.ok ? 'yes' : 'no', reportNote: clean(res.message, 200) });
       return res.ok;
@@ -454,6 +463,6 @@ var IkthusCore = (function () {
     };
   }
 
-  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, weekLabel: weekLabel, md: md, suggestAccount: suggestAccount };
+  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, weekLabel: weekLabel, fullDescription: fullDescription, md: md, suggestAccount: suggestAccount };
 })();
 if (typeof module !== 'undefined') module.exports = IkthusCore;

@@ -88,3 +88,10 @@ test('weekly payments follow the church pattern without a request or approval', 
   s.day = '2027-02-05'; c.daily(); const n = all().filter(r => r.auto === g.auto).at(-1); A.equal(n.description, "Pastor's Lovegift: Feb 7-13, 2027"); A.equal(n.amount, '6000');
   go('f', 'week', { id: m.id, skip: '2027-01-10' }); A.ok(get(m.id));
 });
+test('vouchers and the report name the center and team', () => {
+  const { s, go, ask } = world(), r = ask({ center: 'Ikthus South (Robinsons)', description: 'Refreshments' }), f = IkthusCore.fullDescription;
+  go('a', 'decide', { id: r.id, approve: true }); go('f', 'makeVouchers', { ids: [r.id] }); go('f', 'release', { ids: [r.id] }); A.equal(s.report[0].description, 'Ikthus South: iSWAAT - Refreshments');
+  const b = { side: 'Operation', area: 'Worship', unit: 'iSWAAT', center: 'Ikthus North (Citymall)' };
+  A.equal(f({ ...b, description: 'IKTHUS NORTH: iSwaat - Water' }), 'IKTHUS NORTH: iSwaat - Water'); A.equal(f({ ...b, description: 'iSwaat stocks' }), 'Ikthus North: iSwaat stocks'); A.equal(f({ ...b, description: 'North side lights' }), 'Ikthus North: iSWAAT - North side lights');
+  A.equal(f({ ...b, auto: 'x', description: 'City Mall rental for Jan 10, 2027' }), 'City Mall rental for Jan 10, 2027'); A.equal(f({ ...b, center: 'N/A', description: 'Van' }), 'Van'); A.equal(f({ side: 'Administration', area: 'Rentals', center: 'Ikthus South (Robinsons)', description: 'Rent' }), 'Rent');
+});
