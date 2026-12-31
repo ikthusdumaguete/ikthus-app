@@ -3,7 +3,7 @@ var IkthusDemo = (function () {
   'use strict';
   function makeStore(opts) {
     opts = opts || {};
-    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [], Bills: [], BillMonths: [], Months: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
+    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [], Bills: [], BillMonths: [], Months: [], Messages: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
     var today = opts.today || new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
     var store = {
       mails: mails, report: report, marks: marks, tables: t, reportFull: false,
@@ -16,7 +16,7 @@ var IkthusDemo = (function () {
       uid: function () { return 'u' + (++n); }, token: function () { return 'token-' + (++n); }, code: function () { return '123456'; }, hash: function (s) { var a = 5381, b = 52711; for (var i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 2654435761); b = Math.imul(b ^ s.charCodeAt(i), 1597334677); } return 'h' + (a >>> 0).toString(36) + (b >>> 0).toString(36); },
       setting: function (k) { return set[k]; }, setSetting: function (k, v) { set[k] = v; },
       cacheGet: function (k) { return cache[k]; }, cachePut: function (k, v) { cache[k] = v; }, cacheRemove: function (k) { delete cache[k]; },
-      mail: function (to, s, l) { mails.push({ to: to, subject: s, lines: l }); }, sendCode: function (to) { mails.push({ to: [to], subject: 'code' }); },
+      mail: function (to, s, l, id) { mails.push({ to: to, subject: s, lines: l, id: id }); }, sendCode: function (to) { mails.push({ to: [to], subject: 'code' }); },
       saveFile: function (f) { var id = 'f' + (++n); files[id] = f; return { id: id, name: f.name }; }, readFile: function (id) { return files[id]; },
       writeReport: function (e) { if (store.reportFull) return { ok: false, message: 'Step 3 of the report is full.' }; report.push(e); return { ok: true, message: 'Demo report' }; },
       markSource: function (r, s) { if (r.source) marks.push([r.source, s, r.cvNo]); },
@@ -54,6 +54,7 @@ var IkthusDemo = (function () {
     add('Operation', 'Worship', 'iTECH', 'repairs', 'Reimbursement', S, 'Sample Technician', 'Replacement XLR cables', 1200);
     [a, b, c, d, e].forEach(function (id) { core.handle('decide', { id: id, approve: true }, 'approver@demo'); });
     core.handle('makeVouchers', { ids: [a, b] }, 'finance@demo'); core.handle('release', { ids: [a] }, 'finance@demo');
+    core.handle('message', { id: s.tables.Requests[s.tables.Requests.length - 1].id, text: 'Which room are these cables for, and how many do we need?' }, 'approver@demo');
     core.daily();
     return { store: s, call: function (action, payload, token) { return core.handle(action, payload, token); } };
   }

@@ -37,6 +37,10 @@ Until step 5, the website runs as a demo with sample data.
 
 The report must be a Google Sheet named like `January 2027 Financial Report`, with the usual Step 3 table. If it is missing or Step 3 is full, the release still goes through, and Finance sees a notice with a **Try again** button. The app never adds rows, because the fund boxes sit beside the table.
 
+## Questions before approval
+
+The approver, or Finance, can press **Ask a question** on any open request. The requester gets an email with a link that opens the request, and replies there. The reply is emailed back to whoever asked. Finance can see waiting requests and conversations, but only people with the Approver role can approve or decline.
+
 ## Monthly report
 
 People with the Finance role, and anyone given "See the monthly money report" in Settings, can open **Report**. It reads each month's financial report in Drive for money in, money out and what every fund has left, without counting transfers and bank movements. It also lists the monthly bills, what was released toward each, and what is still to pay. A request counts toward a bill when its description has the bill's words; Finance can change this on the request.

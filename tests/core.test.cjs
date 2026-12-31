@@ -134,3 +134,13 @@ test('only finance and people given access see the report', () => {
   const d = go('v', 'money', {}); A.ok(d.report.ok); A.equal(d.editable, false); A.deepEqual(d.waiting.list, []); A.equal(d.waiting.count, 1); A.equal(go('v', 'load').requests.length, 0, 'the report role does not open requests'); A.throws(() => go('v', 'saveBill', { name: 'x', amount: 1 }), /not allowed/);
 });
 test('months are read from the words in a request', () => { const f = IkthusCore.monthIn; A.equal(f('Marketplace rental', '2027-01-05'), ''); A.equal(f('Rental for March', '2027-01-05'), '2027-03'); A.equal(f('Dec 27-Jan 2', '2027-01-05'), '2026-12'); A.equal(f('May 2026', '2027-01-05'), '2026-05'); });
+test('questions and replies on a request reach the right people', () => {
+  const { s, go, ask } = world(); s.insert('People', { id: 'q', email: 'q@x.co', name: 'q', roles: '' }); s.insert('Sessions', { id: s.hash('q@x.co'), email: 'q@x.co', expires: '9e15' });
+  const id = ask().id, mail = () => s.mails.at(-1), see = w => go(w, 'load').requests.find(r => r.id === id);
+  A.throws(() => go('q', 'message', { id, text: 'hi' }), /cannot write/); A.throws(() => go('m', 'message', { id, text: 'hi' }), /cannot write/); A.throws(() => go('a', 'message', { id, text: ' ' }), /Write/);
+  go('a', 'message', { id, text: 'What is it for?' }); A.deepEqual(mail().to, ['r@x.co']); A.equal(mail().id, id); A.ok(mail().lines.includes('What is it for?')); A.equal(see('r').turn, 'requester'); A.equal(see('r').status, 'pending');
+  go('r', 'message', { id, text: 'For Sunday' }); A.deepEqual(mail().to, ['a@x.co']); A.equal(see('a').turn, 'team'); A.equal(see('f').talk.length, 2); A.equal(see('r').talk[1].mine, true); A.equal(go('q', 'load').requests.length, 0);
+  A.deepEqual(go('f', 'load').approvers, ['a@x.co']); A.deepEqual(go('r', 'load').approvers, []); A.throws(() => go('f', 'decide', { id, approve: true }), /not allowed/);
+  s.tables.Messages.forEach(m => { m.at = '2020-01-01T00:00:00.000Z'; }); go('a', 'decide', { id, approve: true }); A.equal(see('a').turn, ''); go('f', 'message', { id, text: 'Which day?' }); A.equal(see('r').turn, 'requester');
+  go('f', 'cancel', { id, note: 'x' }); A.throws(() => go('r', 'message', { id, text: 'hi' }), /closed/);
+});

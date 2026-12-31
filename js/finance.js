@@ -15,9 +15,25 @@
   function sum(l) { return l.reduce(function (a, r) { return a + r.amount; }, 0); }
   function many(n, one, more) { return n + ' ' + (n === 1 ? one : more || one + 's'); }
 
+  /* Questions and replies */
+  function thread(r) {
+    return r.talk.length ? '<div class="talk">' + r.talk.map(function (m) { return '<div class="msg' + (m.mine ? ' me' : '') + '"><small>' + esc(m.mine ? 'You' : m.who) + ', ' + esc(new Date(m.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</small><p>' + esc(m.text) + '</p></div>'; }).join('') + '</div>' : '';
+  }
+  function canWrite(r) { return !r.auto && r.email && ['declined', 'cancelled'].indexOf(r.status) < 0 && (r.email === S.me.email || I.has('approver') || I.has('finance')); }
+  function writer(r) {
+    if (!canWrite(r)) return ''; var own = r.email === S.me.email;
+    return '<form data-form="talk" data-id="' + r.id + '" class="write"><label>' + (own ? (r.turn === 'requester' ? 'Your reply' : 'Message') : 'Question for ' + esc(r.payee)) + '<textarea name="text" rows="3" maxlength="1000" required></textarea></label><button class="btn ' + (own && r.turn === 'requester' ? 'main' : 'plain') + '">' + (own ? 'Send' : 'Send question') + '</button></form>';
+  }
+  // What the signed-in person needs to know about the conversation, in a few words.
+  function turnChip(r) {
+    if (!r.turn) return ''; var own = r.email === S.me.email;
+    return r.turn === 'requester' ? '<span class="chip ask">' + (own ? 'Question for you' : 'Waiting for a reply') + '</span>' : own ? '' : '<span class="chip ask">New reply</span>';
+  }
+
   /* Home */
   function home() {
     var todo = [], w = by('pending').length, a = by('approved').length, v = by('voucher').length;
+    var q = mine().filter(function (r) { return r.turn === 'requester'; }); if (q.length) todo.push(['mine', 'chat', many(q.length, 'question') + ' for you to answer', 'pending']);
     if (I.has('approver') && w) todo.push(['approvals', 'check', many(w, 'request') + ' waiting for your approval', 'pending']);
     if (I.has('finance') && a) todo.push(['finance', 'cash', many(a, 'approved request') + ' to prepare', 'approved']);
     if (I.has('finance') && v) todo.push(['finance', 'print', many(v, 'voucher') + ' ready to release', 'voucher']);
@@ -29,7 +45,7 @@
   /* Lists */
   function cards(list) {
     return '<div class="list">' + list.map(function (r) {
-      return '<button class="row" data-act="open" data-id="' + r.id + '"><span class="grow"><strong>' + esc(r.description) + '</strong><small>' + esc(r.payee) + ', ' + esc(place(r)) + '</small></span><span class="end"><b>' + cash(r) + '</b>' + chip(r) + '</span></button>';
+      return '<button class="row" data-act="open" data-id="' + r.id + '"><span class="grow"><strong>' + esc(r.description) + '</strong><small>' + esc(r.payee) + ', ' + esc(place(r)) + '</small></span><span class="end"><b>' + cash(r) + '</b>' + (turnChip(r) || chip(r)) + '</span></button>';
     }).join('') + '</div>';
   }
   function empty(t, sub) { return '<div class="empty"><h2>' + t + '</h2><p class="soft">' + sub + '</p></div>'; }
@@ -109,11 +125,11 @@
 
   /* Approvals */
   function approvalsView() {
-    var w = by('pending'), all = F.atab === 'all';
-    return head('Approvals') + tabs([['pending', 'Waiting', w.length], ['all', 'All requests']], F.atab, 'atab') + (all ? cards(S.requests) : w.length ? '<div class="approve">' + w.slice().reverse().map(function (r) {
-      return '<article class="card"><div class="amt">' + cash(r) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + 
-        (r.amount ? '' : '<label>Amount to approve (₱)<input inputmode="decimal" id="amt-' + r.id + '" autocomplete="off"></label><p class="note">The form was sent without an amount.</p>') + '<div class="bar"><button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button><button class="btn link" data-act="open" data-id="' + r.id + '">Details</button></div></article>';
-    }).join('') + '</div>' : empty('Nothing to approve', 'New requests will appear here, and you will get an email.'));
+    var w = by('pending'), all = F.atab === 'all', can = I.has('approver'), names = (S.approvers || []).join(' or ');
+    return head('Approvals', can ? '' : names ? 'You can follow these here. They wait for approval by ' + esc(names) + '.' : 'Nobody is set as approver yet. An app admin can choose one in Settings.') + tabs([['pending', 'Waiting', w.length], ['all', 'All requests']], F.atab, 'atab') + (all ? cards(S.requests) : w.length ? '<div class="approve">' + w.slice().reverse().map(function (r) {
+      return '<article class="card"><div class="shead"><div class="amt">' + cash(r) + '</div>' + turnChip(r) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + thread(r) +
+        (r.amount || !can ? '' : '<label>Amount to approve (₱)<input inputmode="decimal" id="amt-' + r.id + '" autocomplete="off"></label><p class="note">The form was sent without an amount.</p>') + '<div class="bar">' + (can ? '<button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button>' : '') + (canWrite(r) && r.email !== S.me.email ? '<button class="btn plain" data-act="askQuestion" data-id="' + r.id + '">Ask a question</button>' : '') + '<button class="btn link" data-act="open" data-id="' + r.id + '">Details</button></div></article>';
+    }).join('') + '</div>' : empty('Nothing to approve', can ? 'New requests will appear here, and you will get an email.' : 'New requests will appear here.'));
   }
   function files(r) {
     var l = (r.files || []).map(function (f) { return '<button class="file" data-act="file" data-id="' + r.id + '" data-file="' + esc(f.id) + '">' + icon('clip') + esc(f.name.replace(r.id + ' ', '')) + '</button>'; });
@@ -170,9 +186,10 @@
     return '<div class="dhead"><h2>' + cash(r) + '</h2><button class="btn plain" data-act="close">Close</button></div><p class="big">' + esc(r.description) + '</p>' +
       (at < 0 ? '<p>' + chip(r) + (r.decisionNote ? ' ' + esc(r.decisionNote) : '') + '</p>' : '<ol class="track">' + ['Sent', 'Approved', 'Voucher', 'Released'].map(function (s, i) { return '<li class="' + (i <= at ? 'ok' : '') + '">' + s + '</li>'; }).join('') + '</ol>') +
       '<dl>' + row('Request', r.id) + row('For', r.payee) + row('Sent by', r.submittedBy) + row('Under', r.side + ' / ' + place(r)) + row('Type', r.type) + row('Purpose', C.KINDS[r.kind]) + row('Center', r.center) + row('Activity', day(r.activityDate)) + row('CV number', r.cvNo) + (S.me.roles.length ? row('Account', tidy(r.account)) + row('Deduct from', r.fund) : '') + row('Released', r.releasedOn && day(r.releasedOn) + ' by ' + r.releasedBy) + (r.liquidatedAt ? row('Actual expense', peso(r.actual)) + row('Returned', peso(r.returned)) : '') + (I.has('finance') ? row('In report', r.reportNote) : '') + '</dl>' + files(r) + (r.email === S.me.email && at >= 0 && !r.liquidatedAt ? '<div class="files"><button class="btn plain" data-act="more" data-id="' + r.id + '">' + icon('camera') + 'Add receipts</button></div>' : '') +
-      '<div class="bar">' + (I.has('finance') && !r.auto && at >= 1 ? '<button class="btn plain" data-act="billFor" data-id="' + r.id + '">Monthly bill</button>' : '') + (fin ? '<button class="btn plain" data-act="askEdit" data-id="' + r.id + '">Change details</button>' : '') + (r.cvNo && I.has('finance') && at >= 2 ? '<button class="btn plain" data-act="printOne" data-id="' + r.id + '">' + icon('print') + 'Voucher</button>' : '') + (own || fin ? '<button class="btn danger" data-act="askCancel" data-id="' + r.id + '">Cancel request</button>' : '') + '</div><h3>History</h3><ul class="log" id="log"><li class="soft">Loading…</li></ul>';
+      '<div class="bar">' + (I.has('finance') && !r.auto && at >= 1 ? '<button class="btn plain" data-act="billFor" data-id="' + r.id + '">Monthly bill</button>' : '') + (fin ? '<button class="btn plain" data-act="askEdit" data-id="' + r.id + '">Change details</button>' : '') + (r.cvNo && I.has('finance') && at >= 2 ? '<button class="btn plain" data-act="printOne" data-id="' + r.id + '">' + icon('print') + 'Voucher</button>' : '') + (own || fin ? '<button class="btn danger" data-act="askCancel" data-id="' + r.id + '">Cancel request</button>' : '') + '</div>' + (r.talk.length || canWrite(r) ? '<h3>Questions and replies</h3>' + thread(r) + writer(r) : '') + '<h3>History</h3><ul class="log" id="log"><li class="soft">Loading…</li></ul>';
   }
   function ask(title, body, form, id, btn, danger) { I.dialog('<form data-form="' + form + '" data-id="' + (id || '') + '"><h2>' + title + '</h2>' + body + '<div class="bar"><button class="btn ' + (danger ? 'danger' : 'main') + '">' + btn + '</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }
+  function openOne(id) { var r = get(id); if (!r) return; I.dialog(detail(r)); I.send('history', { id: r.id }).then(function (l) { var u = document.getElementById('log'); if (u) u.innerHTML = l.map(function (x) { return '<li><b>' + esc(x.action) + '</b> ' + esc(x.who) + ', ' + esc(new Date(x.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + (x.note ? '<br>' + esc(x.note) : '') + '</li>'; }).join(''); }, function (e) { I.toast(e.message, true); }); }
   function done(msg) { return function () { I.closeDialog(); I.render(); I.toast(msg); }; }
   var reason = function (l) { return '<label>' + l + '<textarea name="note" rows="3" maxlength="300" required></textarea></label>'; };
   var picked = function () { return Object.keys(F.picked).filter(function (id) { return F.picked[id] && get(id) && get(id).status === F.tab; }).sort(); };
@@ -184,7 +201,7 @@
   I.add({
     nav: function () {
       var n = [{ view: 'new', label: 'New request', icon: 'plus' }, { view: 'mine', label: 'My requests', icon: 'list' }];
-      if (I.has('approver')) n.push({ view: 'approvals', label: 'Approvals', icon: 'check', count: by('pending').length });
+      if (I.has('approver') || I.has('finance')) n.push({ view: 'approvals', label: 'Approvals', icon: 'check', count: I.has('approver') ? by('pending').length : 0 });
       if (I.has('finance')) n.push({ view: 'finance', label: 'Finance', icon: 'cash', count: by('approved').length + by('voucher').length });
       return n;
     },
@@ -192,6 +209,7 @@
     actions: {
       startNew: function () { F.draft = null; I.go('new'); },
       todo: function (el) { if (el.dataset.view === 'finance') F.tab = el.dataset.tab; else F.atab = 'pending'; I.go(el.dataset.view); },
+      askQuestion: function (el) { var r = get(el.dataset.id); ask('Ask ' + esc(r.payee) + ' a question', '<p>' + esc(r.description) + '</p>' + thread(r) + '<label>Your question<textarea name="text" rows="4" maxlength="1000" required></textarea></label><p class="note">They will get an email with a link to reply in the app. The request keeps waiting until it is approved or declined.</p>', 'question', r.id, 'Send question'); },
       pick: function (el) { var d = F.draft, k = el.dataset.k; if (d[k] !== el.dataset.v) { if (k === 'side') { d.center = d.area = d.unit = d.kind = ''; } if (k === 'area') d.kind = ''; } d[k] = el.dataset.v; d.step = k === 'side' ? 2 : k === 'center' ? 3 : 4; I.render(); window.scrollTo(0, 0); },
       stepBack: function () { saveDraft(); var d = F.draft; d.step = d.step === 4 ? (d.side === 'Operation' ? 3 : 2) : d.step - 1; I.render(); },
       dropFile: function (el) { if (!F.more) saveDraft(); holder().files.splice(Number(el.dataset.i), 1); redraw(); },
@@ -200,7 +218,7 @@
       snap: function () { var v = document.querySelector('#camera video'); if (!v.videoWidth) return; var c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); stopCamera(); c.toBlob(function (b) { addFiles([new File([b], 'receipt ' + ((holder().files || []).length + 1) + '.jpg', { type: 'image/jpeg' })]); }, 'image/jpeg', 0.9); },
       more: function (el) { F.more = { id: el.dataset.id, files: [] }; moreDialog(); },
       atab: function (el) { F.atab = el.dataset.tab; I.render(); }, ftab: function (el) { F.tab = el.dataset.tab; F.picked = {}; I.render(); },
-      open: function (el) { var r = get(el.dataset.id); I.dialog(detail(r)); I.send('history', { id: r.id }).then(function (l) { var u = document.getElementById('log'); if (u) u.innerHTML = l.map(function (x) { return '<li><b>' + esc(x.action) + '</b> ' + esc(x.who) + ', ' + esc(new Date(x.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + (x.note ? '<br>' + esc(x.note) : '') + '</li>'; }).join(''); }, function (e) { I.toast(e.message, true); }); },
+      open: function (el) { openOne(el.dataset.id); },
       file: function (el) {
         I.call('file', { id: el.dataset.id, fileId: el.dataset.file }, function (f) {
           var bytes = Uint8Array.from(atob(f.data), function (c) { return c.charCodeAt(0); }), url = URL.createObjectURL(new Blob([bytes], { type: f.mime }));
@@ -234,6 +252,8 @@
         saveDraft(); var d = F.draft; if (d.type === 'Reimbursement' && !(d.files || []).length) { document.getElementById('receipts').scrollIntoView({ block: 'center' }); return I.toast('Add a photo of the receipt so you can be paid back.', true); }
         I.call('submit', d, function () { F.draft = null; I.go('mine'); I.toast('Sent for approval.'); });
       },
+      question: function (f) { I.call('message', { id: f.dataset.id, text: f.text.value }, done('Question sent.')); },
+      talk: function (f) { var id = f.dataset.id; I.call('message', { id: id, text: f.text.value }, function () { I.render(); openOne(id); I.toast('Sent.'); }); },
       decline: function (f) { I.call('decide', { id: f.dataset.id, approve: false, note: f.note.value }, done('Declined. The requester was told why.')); },
       cancel: function (f) { I.call('cancel', { id: f.dataset.id, note: f.note.value }, done('Request cancelled.')); },
       edit: function (f) { I.call('edit', { id: f.dataset.id, description: f.description.value, amount: f.amount.value, note: f.note.value }, function () { var back = get(f.dataset.id).status === 'pending'; done(back ? 'Saved and sent back for approval.' : 'Changes saved.')(); }); },

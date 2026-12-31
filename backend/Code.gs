@@ -12,6 +12,7 @@ var TABLES = {
   Bills: ['id', 'name', 'amount', 'per', 'words', 'active'],
   BillMonths: ['id', 'due', 'paid', 'note'],
   Months: ['id', 'readAt', 'data'],
+  Messages: ['id', 'requestId', 'at', 'who', 'email', 'team', 'text'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -124,10 +125,11 @@ function googleStore() {
     cacheGet: function (k) { return cache.get(k); }, cachePut: function (k, v, s) { cache.put(k, v, s); }, cacheRemove: function (k) { cache.remove(k); },
 
     // A notice that cannot be sent never stops the work itself. Ten emails a day are kept back for sign-in codes.
-    mail: function (to, subject, lines) {
+    mail: function (to, subject, lines, id) {
       try {
+        var link = APP_URL + (id ? '#' + id : '');
         if (MailApp.getRemainingDailyQuota() < 10 + to.length) return;
-        MailApp.sendEmail({ to: to.join(','), subject: subject, name: 'Ikthus App', body: lines.join('\n') + '\n\n' + APP_URL, htmlBody: letter(lines, '<a href="' + APP_URL + '" style="background:#067386;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block">Open the app</a>') });
+        MailApp.sendEmail({ to: to.join(','), subject: subject, name: 'Ikthus App', body: lines.join('\n') + '\n\n' + link, htmlBody: letter(lines, '<a href="' + link + '" style="background:#067386;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block">Open the app</a>') });
       } catch (e) { console.error(e); }
     },
     sendCode: function (to, code) {
@@ -417,12 +419,12 @@ var IkthusCore = (function () {
     function need(me, role) { if (me.roles.indexOf(role) < 0) fail('Your account is not allowed to do this.'); }
     function find(id) { var r = store.list('Requests').filter(function (x) { return x.id === id; })[0]; if (!r) fail('That request was not found.'); return r; }
     function log(me, id, action, note) { store.insert('Log', { id: store.uid(), requestId: id, at: store.now(), who: me.name, email: me.email, action: action, note: note || '' }); }
-    function tell(to, subject, lines) {
+    function tell(to, subject, lines, id) {
       var seen = {}; to = to.filter(function (e) { return e && !seen[e] && (seen[e] = 1); });
-      if (to.length) store.mail(to, subject, lines);
+      if (to.length) store.mail(to, subject, lines, id || '');
     }
     // Only people who have signed in to the app get its emails. Others may know just the Google Form.
-    function tellRequester(r, subject, lines) { if (person(r.email)) tell([r.email], subject, lines); }
+    function tellRequester(r, subject, lines) { if (person(r.email)) tell([r.email], subject, lines, r.id); }
     function brief(r) { return [r.payee + ' requests ' + peso(r.amount), r.type + ' for ' + r.area + (r.unit ? ' / ' + r.unit : ''), r.description]; }
     function checkFiles(list) {
       var l = (list || []).slice(0, 5);
@@ -441,10 +443,37 @@ var IkthusCore = (function () {
       ['files', 'weeks'].forEach(function (k) { try { o[k] = JSON.parse(r[k] || '[]'); } catch (e) { o[k] = []; } });
       return o;
     }
+    /* Questions and replies on a request */
+    function talks(me) {
+      var by = {}; store.list('Messages').forEach(function (m) { (by[m.requestId] = by[m.requestId] || []).push({ at: m.at, who: m.who, text: m.text, team: m.team === 'yes', mine: m.email === me.email }); }); return by;
+    }
+    // Whose turn it is to answer. Deciding on the request also closes any question asked before that.
+    function turn(r, talk) {
+      var last = talk[talk.length - 1]; if (!last || ['pending', 'approved', 'voucher'].indexOf(r.status) < 0 || (r.status !== 'pending' && last.at < r.decidedAt)) return '';
+      return last.team ? 'requester' : 'team';
+    }
+    act.message = function (me, p) {
+      var r = find(p.id), team = r.email !== me.email && (me.roles.indexOf('approver') >= 0 || me.roles.indexOf('finance') >= 0), text = clean(p.text, 1000);
+      if (r.email !== me.email && !team) fail('You cannot write on this request.');
+      if (r.auto || !r.email) fail('This request has no requester to ask.');
+      if (['declined', 'cancelled'].indexOf(r.status) >= 0) fail('This request is closed.');
+      if (!text) fail('Write your message first.');
+      var before = store.list('Messages').filter(function (m) { return m.requestId === r.id; });
+      store.insert('Messages', { id: store.uid(), requestId: r.id, at: store.now(), who: me.name, email: me.email, team: team ? 'yes' : '', text: text });
+      if (team) tell([r.email], 'Question about your request: ' + r.id, [me.name + ' asked about your request:', text, 'Please open the app to reply. Sign in with this email address.'].concat(brief(r)), r.id);
+      else {
+        // A reply goes to whoever asked. Without a question, it goes to the people handling the request now.
+        var asked = before.filter(function (m) { return m.team === 'yes'; }).map(function (m) { return m.email; }).filter(function (e) { var l = rolesOf(e); return l.indexOf('approver') >= 0 || l.indexOf('finance') >= 0; });
+        tell((asked.length ? asked : whoHas(r.status === 'pending' ? 'approver' : 'finance')).filter(function (e) { return e !== me.email; }), (asked.length ? 'Reply from ' : 'Message from ') + r.payee + ': ' + r.id, [me.name + ' wrote:', text].concat(brief(r)), r.id);
+      }
+      return snapshot(me);
+    };
     function snapshot(me) {
+      var said = talks(me), watch = me.roles.indexOf('approver') >= 0 || me.roles.indexOf('finance') >= 0;
       return {
         me: me, today: store.today(),
-        requests: store.list('Requests').filter(function (r) { return sees(me, r); }).map(view).reverse(),
+        approvers: watch ? store.list('People').filter(function (p) { return String(p.roles || '').split(',').indexOf('approver') >= 0; }).map(function (p) { return p.name; }) : [],
+        requests: store.list('Requests').filter(function (r) { return sees(me, r); }).map(function (r) { var o = view(r); o.talk = said[r.id] || []; o.turn = turn(r, o.talk); return o; }).reverse(),
         settings: { preparedBy: store.setting('preparedBy') || '', preparedTitle: store.setting('preparedTitle') || 'Finance Officer' }
       };
     }
@@ -537,7 +566,7 @@ var IkthusCore = (function () {
       };
       store.insert('Requests', r);
       log(me, id, 'Submitted');
-      tell(whoHas('approver'), 'For approval: ' + r.payee + ', ' + peso(amount), ['A new request needs your approval.'].concat(brief(r)));
+      tell(whoHas('approver'), 'For approval: ' + r.payee + ', ' + peso(amount), ['A new request needs your approval.'].concat(brief(r)), id);
       return snapshot(me);
     };
     // Receipts can also be added after the request was sent, such as once a cash advance has been spent.
@@ -571,7 +600,7 @@ var IkthusCore = (function () {
       if (p.approve && !Number(r.amount)) { r.amount = String(money(p.amount)); store.update('Requests', r.id, { amount: r.amount }); log(me, r.id, 'Amount set to ' + peso(r.amount)); }
       store.update('Requests', r.id, { status: p.approve ? 'approved' : 'declined', decidedBy: me.name, decidedAt: store.now(), decisionNote: note, ownApproval: r.email === me.email ? 'yes' : '' });
       log(me, r.id, p.approve ? 'Approved' : 'Declined', note);
-      if (p.approve) tell(whoHas('finance'), 'Approved, for release: ' + r.payee + ', ' + peso(r.amount), ['Approved by ' + me.name + '.'].concat(brief(r)));
+      if (p.approve) tell(whoHas('finance'), 'Approved, for release: ' + r.payee + ', ' + peso(r.amount), ['Approved by ' + me.name + '.'].concat(brief(r)), r.id);
       tellRequester(r, (p.approve ? 'Approved: ' : 'Declined: ') + r.id, [p.approve ? 'Your request was approved and is now with Finance.' : 'Your request was declined.'].concat(note ? ['Note: ' + note] : [], brief(r)));
       if (!p.approve) store.markSource(r, 'CANCELLED');
       return snapshot(me);

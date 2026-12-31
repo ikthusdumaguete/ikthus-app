@@ -10,6 +10,7 @@ var TABLES = {
   Bills: ['id', 'name', 'amount', 'per', 'words', 'active'],
   BillMonths: ['id', 'due', 'paid', 'note'],
   Months: ['id', 'readAt', 'data'],
+  Messages: ['id', 'requestId', 'at', 'who', 'email', 'team', 'text'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -122,10 +123,11 @@ function googleStore() {
     cacheGet: function (k) { return cache.get(k); }, cachePut: function (k, v, s) { cache.put(k, v, s); }, cacheRemove: function (k) { cache.remove(k); },
 
     // A notice that cannot be sent never stops the work itself. Ten emails a day are kept back for sign-in codes.
-    mail: function (to, subject, lines) {
+    mail: function (to, subject, lines, id) {
       try {
+        var link = APP_URL + (id ? '#' + id : '');
         if (MailApp.getRemainingDailyQuota() < 10 + to.length) return;
-        MailApp.sendEmail({ to: to.join(','), subject: subject, name: 'Ikthus App', body: lines.join('\n') + '\n\n' + APP_URL, htmlBody: letter(lines, '<a href="' + APP_URL + '" style="background:#067386;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block">Open the app</a>') });
+        MailApp.sendEmail({ to: to.join(','), subject: subject, name: 'Ikthus App', body: lines.join('\n') + '\n\n' + link, htmlBody: letter(lines, '<a href="' + link + '" style="background:#067386;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block">Open the app</a>') });
       } catch (e) { console.error(e); }
     },
     sendCode: function (to, code) {
