@@ -189,7 +189,8 @@ function sendLetter(m) {
 /* The look of every email: logo, heading, message, and a button or the code. */
 function letter(title, lines, extra, foot) {
   var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
-  return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef4f5;font-family:Arial,Helvetica,sans-serif;color:#10323a"><tr><td align="center" style="padding:28px 12px">' +
+  // The hidden first line is what the inbox shows beside the subject.
+  return '<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#eef4f5">' + esc(lines.join(' ').slice(0, 140)) + new Array(60).join('&#8199;&#65279;') + '</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef4f5;font-family:Arial,Helvetica,sans-serif;color:#10323a"><tr><td align="center" style="padding:28px 12px">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #d5e2e5;border-radius:14px">' +
     '<tr><td style="padding:22px 28px;border-bottom:3px solid #03a3b9"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="cid:logo" width="48" height="48" alt="Ikthus" style="display:block;border:0;border-radius:10px"></td><td style="padding-left:14px"><div style="font-size:19px;font-weight:bold;color:#055a69">Ikthus Dumaguete</div><div style="font-size:13px;color:#53707a;padding-top:2px">Ikthus App</div></td></tr></table></td></tr>' +
     '<tr><td style="padding:26px 28px 28px;font-size:15px;line-height:1.55"><div style="font-size:20px;line-height:1.35;font-weight:bold;padding-bottom:12px">' + esc(title) + '</div>' + lines.map(function (l) { return '<p style="margin:0 0 9px">' + esc(l).replace(/\n/g, '<br>') + '</p>'; }).join('') + '<div style="padding-top:16px">' + extra + '</div></td></tr>' +

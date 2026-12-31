@@ -191,7 +191,8 @@ function sendLetter(m) {
 /* The look of every email: logo, heading, message, and a button or the code. */
 function letter(title, lines, extra, foot) {
   var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
-  return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef4f5;font-family:Arial,Helvetica,sans-serif;color:#10323a"><tr><td align="center" style="padding:28px 12px">' +
+  // The hidden first line is what the inbox shows beside the subject.
+  return '<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#eef4f5">' + esc(lines.join(' ').slice(0, 140)) + new Array(60).join('&#8199;&#65279;') + '</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef4f5;font-family:Arial,Helvetica,sans-serif;color:#10323a"><tr><td align="center" style="padding:28px 12px">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #d5e2e5;border-radius:14px">' +
     '<tr><td style="padding:22px 28px;border-bottom:3px solid #03a3b9"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="cid:logo" width="48" height="48" alt="Ikthus" style="display:block;border:0;border-radius:10px"></td><td style="padding-left:14px"><div style="font-size:19px;font-weight:bold;color:#055a69">Ikthus Dumaguete</div><div style="font-size:13px;color:#53707a;padding-top:2px">Ikthus App</div></td></tr></table></td></tr>' +
     '<tr><td style="padding:26px 28px 28px;font-size:15px;line-height:1.55"><div style="font-size:20px;line-height:1.35;font-weight:bold;padding-bottom:12px">' + esc(title) + '</div>' + lines.map(function (l) { return '<p style="margin:0 0 9px">' + esc(l).replace(/\n/g, '<br>') + '</p>'; }).join('') + '<div style="padding-top:16px">' + extra + '</div></td></tr>' +
@@ -612,7 +613,9 @@ var IkthusCore = (function () {
     }
     // Only people who have signed in to the app get its emails. Others may know just the Google Form.
     function tellRequester(r, subject, lines) { if (person(r.email)) tell([r.email], subject, lines, r.id); }
-    function brief(r) { return [r.payee + ' requests ' + peso(r.amount), r.type + ' for ' + r.area + (r.unit ? ' / ' + r.unit : ''), r.description]; }
+    // Subjects say what the request is, so people recognize their own.
+    function about(r) { var d = String(r.description).replace(/\s+/g, ' ').trim(); return d.length > 60 ? d.slice(0, 57).trim() + '...' : d; }
+    function brief(r) { return ['Request ' + r.id + ' of ' + r.payee + ' for ' + peso(r.amount), r.type + ' for ' + r.area + (r.unit ? ' / ' + r.unit : ''), r.description]; }
     function checkFiles(list) {
       var l = (list || []).slice(0, 5);
       l.forEach(function (f) {
@@ -647,11 +650,11 @@ var IkthusCore = (function () {
       if (!text) fail('Write your message first.');
       var before = store.list('Messages').filter(function (m) { return m.requestId === r.id; });
       store.insert('Messages', { id: store.uid(), requestId: r.id, at: store.now(), who: me.name, email: me.email, team: team ? 'yes' : '', text: text });
-      if (team) tell([r.email], 'Question about your request: ' + r.id, [me.name + ' asked about your request:', text, 'Please open the app to reply. Sign in with this email address.'].concat(brief(r)), r.id);
+      if (team) tell([r.email], 'Question about your request: ' + about(r), [me.name + ' asked about your request:', text, 'Please open the app to reply. Sign in with this email address.'].concat(brief(r)), r.id);
       else {
         // A reply goes to whoever asked. Without a question, it goes to the people handling the request now.
         var asked = before.filter(function (m) { return m.team === 'yes'; }).map(function (m) { return m.email; }).filter(function (e) { var l = rolesOf(e); return l.indexOf('approver') >= 0 || l.indexOf('finance') >= 0; });
-        tell((asked.length ? asked : whoHas(r.status === 'pending' ? 'approver' : 'finance')).filter(function (e) { return e !== me.email; }), (asked.length ? 'Reply from ' : 'Message from ') + r.payee + ': ' + r.id, [me.name + ' wrote:', text].concat(brief(r)), r.id);
+        tell((asked.length ? asked : whoHas(r.status === 'pending' ? 'approver' : 'finance')).filter(function (e) { return e !== me.email; }), (asked.length ? 'Reply from ' : 'Message from ') + r.payee + ': ' + about(r), [me.name + ' wrote:', text].concat(brief(r)), r.id);
       }
       return snapshot(me);
     };
@@ -777,7 +780,7 @@ var IkthusCore = (function () {
       var note = clean(p.note, 300); if (fin && !own && !note) fail('Give a reason for cancelling.');
       store.update('Requests', r.id, { status: 'cancelled' });
       log(me, r.id, 'Cancelled', note);
-      if (!own) tellRequester(r, 'Cancelled: ' + r.id, ['Finance cancelled your request.', 'Reason: ' + note].concat(brief(r)));
+      if (!own) tellRequester(r, 'Cancelled: ' + about(r), ['Finance cancelled your request.', 'Reason: ' + note].concat(brief(r)));
       store.markSource(r, 'CANCELLED');
       return snapshot(me);
     };
@@ -791,7 +794,7 @@ var IkthusCore = (function () {
       store.update('Requests', r.id, { status: p.approve ? 'approved' : 'declined', decidedBy: me.name, decidedAt: store.now(), decisionNote: note, ownApproval: r.email === me.email ? 'yes' : '' });
       log(me, r.id, p.approve ? 'Approved' : 'Declined', note);
       if (p.approve) tell(whoHas('finance'), 'Approved, for release: ' + r.payee + ', ' + peso(r.amount), ['Approved by ' + me.name + '.'].concat(brief(r)), r.id);
-      tellRequester(r, (p.approve ? 'Approved: ' : 'Declined: ') + r.id, [p.approve ? 'Your request was approved and is now with Finance.' : 'Your request was declined.'].concat(note ? ['Note: ' + note] : [], brief(r)));
+      tellRequester(r, (p.approve ? 'Approved: ' : 'Declined: ') + about(r), [p.approve ? 'Your request was approved and is now with Finance.' : 'Your request was declined.'].concat(note ? ['Note: ' + note] : [], brief(r)));
       if (!p.approve) store.markSource(r, 'CANCELLED');
       return snapshot(me);
     };
@@ -848,7 +851,7 @@ var IkthusCore = (function () {
         store.update('Requests', r.id, { status: 'released', releasedOn: on, releasedBy: me.name, bills: r.auto ? '' : JSON.stringify(allocations(r)) });
         log(me, r.id, 'Released, CV ' + r.cvNo);
         var now = find(r.id); toReport(now); store.markSource(now, 'DISBURSED');
-        tellRequester(r, 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' && !r.auto ? ['Please keep your receipts and return them to Finance with any change.'] : []));
+        tellRequester(r, 'Released: ' + about(r), ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' && !r.auto ? ['Please keep your receipts and return them to Finance with any change.'] : []));
       });
       return snapshot(me);
     };
