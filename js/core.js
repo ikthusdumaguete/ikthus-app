@@ -246,8 +246,26 @@ var IkthusCore = (function () {
       var token = store.token();
       // An account with a passcode stays signed in for one day, others for 30.
       store.insert('Sessions', { id: store.hash(token), email: email, expires: String(store.time() + (known && known.pass ? 1 : 30) * 864e5) });
+      return known && known.pass && p.lock ? { token: token, lock: newLock(email, store.time() + 864e5) } : { token: token };
+    };
+    /* A device that asks for the passcode each time the app is opened. It keeps only a "lock", which is
+       useless by itself: with the passcode it gives a new sign-in, never one that lasts longer than the lock. */
+    function lockId(lock) { return 'lock-' + store.hash(String(lock)); }
+    function newLock(email, until) { var lock = store.token() + '.' + until; store.insert('Sessions', { id: lockId(lock), email: email, expires: String(until) }); return lock; }
+    pub.unlock = function (p) {
+      var l = store.list('Sessions').filter(function (x) { return p.lock && x.id === lockId(p.lock); })[0], who = l && person(l.email);
+      if (!who || !who.pass || Number(l.expires) < store.time()) signInAgain();
+      checkPass(who, p.passcode || '');
+      store.list('Sessions').filter(function (x) { return x.email === l.email && Number(x.expires) < store.time(); }).forEach(function (x) { store.remove('Sessions', x.id); });
+      var token = store.token(); store.insert('Sessions', { id: store.hash(token), email: l.email, expires: l.expires });
       return { token: token };
     };
+    act.lockDevice = function (me, p, token) {
+      if (!person(me.email).pass) fail('Add a passcode first.');
+      return { lock: newLock(me.email, Number(store.list('Sessions').filter(function (x) { return x.id === store.hash(token); })[0].expires)) };
+    };
+    act.unlockDevice = function (me, p) { checkPass(person(me.email), p.passcode || ''); store.remove('Sessions', lockId(p.lock)); return {}; };
+    function signInAgain() { var e = new Error('Please sign in again.'); e.friendly = true; e.signIn = true; throw e; }
     function scramble(pass, salt) { var h = salt + pass; for (var i = 0; i < 300; i++) h = store.hash(h + salt); return h; }
     function checkPass(who, pass) {
       var key = 'pass_' + who.email, bad = Number(store.cacheGet(key) || 0), part = who.pass.split('$');
@@ -257,7 +275,7 @@ var IkthusCore = (function () {
     }
     function authenticate(token) {
       var s = token && store.list('Sessions').filter(function (x) { return x.id === store.hash(token); })[0];
-      if (!s || Number(s.expires) < store.time()) { var e = new Error('Please sign in again.'); e.friendly = true; e.signIn = true; throw e; }
+      if (!s || Number(s.expires) < store.time()) signInAgain();
       var p = person(s.email); if (!p) fail('Your account is no longer active.');
       return { email: p.email, name: p.name, roles: rolesOf(p.email), hasPass: !!p.pass };
     }
@@ -269,12 +287,12 @@ var IkthusCore = (function () {
       if (/^(.)\1+$/.test(next) || '01234567890'.indexOf(next) >= 0 || next.toLowerCase() === me.email.split('@')[0]) fail('That passcode is too easy to guess.');
       var salt = store.token().slice(0, 16); store.update('People', who.id, { pass: salt + '$' + scramble(next, salt) });
       var mine = store.hash(token);
-      store.list('Sessions').filter(function (s) { return s.email === me.email && s.id !== mine; }).forEach(function (s) { store.remove('Sessions', s.id); });
+      store.list('Sessions').filter(function (s) { return s.email === me.email && s.id !== mine && !(p.lock && s.id === lockId(p.lock)); }).forEach(function (s) { store.remove('Sessions', s.id); });
       store.update('Sessions', mine, { expires: String(store.time() + 864e5) });
       log(me, '', who.pass ? 'Passcode changed' : 'Passcode added', me.email);
       me.hasPass = true; return snapshot(me);
     };
-    act.signOut = function (me, p, token) { store.remove('Sessions', store.hash(token)); return {}; };
+    act.signOut = function (me, p, token) { store.remove('Sessions', store.hash(token)); if (p.lock) store.remove('Sessions', lockId(p.lock)); return {}; };
     act.load = function (me) { return snapshot(me); };
 
     /* Requesting */

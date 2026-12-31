@@ -114,6 +114,18 @@ test('an account with a passcode needs it as well as the email code', () => {
   c.handle('requestCode', { email: 'f@x.co' }); for (let i = 0; i < 4; i++) A.throws(() => c.handle('signIn', { email: 'f@x.co', code: '123456', passcode: 'nope' })); A.throws(() => c.handle('signIn', { email: 'f@x.co', code: '123456', passcode: 'blue-Fish7' }), /Too many/);
   c.handle('requestCode', { email: 'r@x.co' }); A.ok(c.handle('signIn', { email: 'r@x.co', code: '123456' }).token, 'others need only the code');
 });
+test('a device can ask for the passcode every time the app is opened', () => {
+  const { s, c, go } = world(), again = /sign in/; A.throws(() => go('f', 'lockDevice'), /passcode first/); go('f', 'setPasscode', { next: 'blue-Fish7' });
+  const { lock } = go('f', 'lockDevice'); A.ok(!JSON.stringify(s.tables.Sessions).includes(lock)); A.throws(() => c.handle('load', {}, lock), again, 'the lock alone opens nothing');
+  A.throws(() => c.handle('load', {}, 'lock-' + lock), again); for (const l of ['', undefined, 'x', 'f@x.co']) A.throws(() => c.handle('unlock', { lock: l, passcode: 'blue-Fish7' }), again);
+  A.throws(() => c.handle('unlock', { lock, passcode: '' }), /not correct/); A.throws(() => c.handle('unlock', { lock, passcode: 'nope' }), /not correct/);
+  const { token } = c.handle('unlock', { lock, passcode: 'blue-Fish7' }); A.equal(c.handle('load', {}, token).me.email, 'f@x.co'); A.equal(s.tables.Sessions.at(-1).expires, lock.split('.').pop(), 'it does not last longer than the first sign-in');
+  c.handle('setPasscode', { current: 'blue-Fish7', next: 'red-Bird88', lock }, token); A.throws(() => c.handle('unlock', { lock, passcode: 'blue-Fish7' }), /not correct/); const t2 = c.handle('unlock', { lock, passcode: 'red-Bird88' }).token;
+  A.throws(() => c.handle('unlockDevice', { lock, passcode: 'nope' }, t2), /not correct/); c.handle('signOut', { lock }, t2); A.throws(() => c.handle('unlock', { lock, passcode: 'red-Bird88' }), again);
+  const enter = (e, o) => (c.handle('requestCode', { email: e }), c.handle('signIn', { email: e, code: '123456', lock: true, ...o })); A.equal(enter('r@x.co').lock, undefined, 'only accounts with a passcode'); const d = enter('f@x.co', { passcode: 'red-Bird88' }); A.ok(c.handle('unlock', { lock: d.lock, passcode: 'red-Bird88' }).token);
+  for (let i = 0; i < 5; i++) A.throws(() => c.handle('unlock', { lock: d.lock, passcode: 'nope' })); A.throws(() => c.handle('unlock', { lock: d.lock, passcode: 'red-Bird88' }), /Too many/);
+  s.update('Sessions', s.tables.Sessions.find(x => x.id === 'lock-' + s.hash(d.lock)).id, { expires: '1' }); A.throws(() => c.handle('unlock', { lock: d.lock, passcode: 'red-Bird88' }), again);
+});
 test('the report counts bills, Sundays, releases and skipped weeks', () => {
   const { s, c, go, ask, get } = world(); s.day = '2027-01-05'; s.setSetting('billsFrom', '2027-01');
   [['gas', 2000, 'week', 'gasoline allowance, gas allowance'], ['house', 9000, 'month', 'housing'], ['mp', 40000, 'month', 'marketplace rental'], ['cin', 11000, 'sunday', 'robinson cinema'], ['sto', 2500, 'month', 'robinson storage']].forEach(b => s.insert('Bills', { id: b[0], name: b[0], amount: String(b[1]), per: b[2], words: b[3], active: 'yes' }));

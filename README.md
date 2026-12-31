@@ -61,6 +61,8 @@ Finance can press **Delete** on any request. It removes the request, its convers
 
 An account can add a passcode in Settings. Signing in then needs the emailed code and the passcode, and the sign-in lasts one day. If it is forgotten, run `resetPasscode` in the Google script. Anyone who can open the Google account itself can still open the database and reports in Drive, so keep that password private too.
 
+An account with a passcode can also turn on **Ask every time on this device** in Settings. That device then asks for the passcode whenever the app is closed and opened again; refreshing the page does not ask. Other devices are not changed. The email code is still needed once a day.
+
 ## Good to know
 
 - Requests sent with the old Google Form arrive for approval by themselves. Their row is marked DISBURSED, with the CV number, when Finance releases them. People get emails from the app only after they have signed in once.

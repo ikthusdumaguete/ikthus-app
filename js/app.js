@@ -18,11 +18,26 @@ var Ikthus = (function () {
   /* Saved on this device only, and optional */
   function keep(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } }
 
+  /* On a device that asks for the passcode every time, the sign-in is kept only for this tab, and closing the tab ends it.
+     ikthus_ask is the email this device asks for. ikthus_lock is what the passcode opens. */
+  function tab(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { return null; } }
+  function token() { return (keep('ikthus_lock') ? tab('ikthus_token') : keep('ikthus_token')) || ''; }
+  function setToken(t, lock) { keep('ikthus_lock', lock || null); keep('ikthus_token', lock ? null : t); tab('ikthus_token', lock ? t : null); }
+  function askPass() { tab('ikthus_token', null); S.me = null; S.requests = []; S.view = 'home'; S.login = { step: 'unlock', email: keep('ikthus_ask') || '' }; }
+  function startLocked() {
+    var lock = keep('ikthus_lock'); if (!lock) return;
+    if (Number(lock.split('.').pop()) < Date.now()) { setToken(null); S.login = { step: 'email', email: keep('ikthus_ask') || '' }; return; }
+    var how = (performance.getEntriesByType('navigation')[0] || {}).type, left = Number(tab('ikthus_left')) || 0; // refreshing the page is not closing it
+    if (how !== 'reload' || Date.now() - left > 10000) askPass();
+  }
+  window.addEventListener('pagehide', function () { if (keep('ikthus_lock')) tab('ikthus_left', String(Date.now())); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted && keep('ikthus_lock')) { closeDialog(); askPass(); render(); } });
+
   function send(action, payload) {
     if (S.demo) return new Promise(function (ok, no) { setTimeout(function () { try { ok(JSON.parse(JSON.stringify(S.demo.call(action, payload || {}, S.demoAs)))); } catch (e) { no(e); } }, 120); });
-    return fetch(window.IKTHUS_CONFIG.backend, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: action, payload: payload || {}, token: keep('ikthus_token') || '' }) })
+    return fetch(window.IKTHUS_CONFIG.backend, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: action, payload: payload || {}, token: token() }) })
       .then(function (r) { return r.json(); }, function () { throw new Error('No connection. Check your internet and try again.'); })
-      .then(function (r) { if (r.ok) return r.data; if (r.signIn) { keep('ikthus_token', null); S.me = null; S.login = { step: 'email' }; closeDialog(); render(); } throw new Error(r.error); });
+      .then(function (r) { if (r.ok) return r.data; if (r.signIn) { if (keep('ikthus_lock') && action !== 'unlock') askPass(); else { setToken(null); S.me = null; S.login = { step: 'email', email: keep('ikthus_ask') || '' }; } closeDialog(); render(); } throw new Error(r.error); });
   }
   function call(action, payload, done) {
     if (S.busy) return Promise.resolve(); S.busy = true; document.body.classList.add('busy');
@@ -44,8 +59,9 @@ var Ikthus = (function () {
 
   function loginScreen() {
     var L = S.login;
-    return '<main class="login"><section class="brand">' + LOGO + '<p>Ikthus</p></section><form class="card" data-form="login"><h1>' + (L.step === 'email' ? 'Sign in' : L.step === 'pass' ? 'Enter your passcode' : 'Check your email') + '</h1>' +
+    return '<main class="login"><section class="brand">' + LOGO + '<p>Ikthus</p></section><form class="card" data-form="login"><h1>' + (L.step === 'email' ? 'Sign in' : L.step === 'pass' || L.step === 'unlock' ? 'Enter your passcode' : 'Check your email') + '</h1>' +
       (L.step === 'email' ? '<p class="soft">Enter your email and we will send you a code. There is no password to remember.</p><label>Email<input name="email" type="email" autocomplete="email" required value="' + esc(L.email) + '"></label><button class="btn main">Send my code</button>'
+        : L.step === 'unlock' ? '<p class="soft">This device asks for the passcode of ' + esc(L.email) + ' each time the app is opened.</p><label>Passcode<input name="passcode" type="password" autocomplete="off" autofocus required></label><button class="btn main">Open the app</button><button type="button" class="btn link" data-act="loginBack">Use another email</button>'
         : L.step === 'pass' ? '<p class="soft">This account needs its passcode as well as the email code.</p><label>Passcode<input name="passcode" type="password" autocomplete="current-password" required></label><button class="btn main">Sign in</button><button type="button" class="btn link" data-act="loginBack">Use another email</button>'
         : '<p class="soft">We sent a 6-digit code to ' + esc(L.email) + '.</p>' + (L.needsName ? '<label>Your full name<input name="name" autocomplete="name" required maxlength="80"></label>' : '') + '<label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button class="btn main">Sign in</button><button type="button" class="btn link" data-act="loginBack">Use another email</button>') + '</form></main>';
   }
@@ -71,13 +87,14 @@ var Ikthus = (function () {
   actions.go = function (el) { go(el.dataset.view); };
   actions.close = closeDialog;
   actions.loginBack = function () { S.login = { step: 'email', email: S.login.email }; render(); };
-  actions.signOut = function () { call('signOut', {}, function () { keep('ikthus_token', null); S.me = null; S.login = { step: 'email' }; S.view = 'home'; render(); }); };
+  actions.signOut = function () { call('signOut', { lock: keep('ikthus_lock') || '' }, function () { setToken(null); S.me = null; S.login = { step: 'email' }; S.view = 'home'; render(); }); };
   changes.demoAs = function (el) { S.demoAs = el.value; S.view = 'home'; closeDialog(); call('load', {}); };
   var forms = {
     login: function (f) {
       if (S.login.step === 'email') return call('requestCode', { email: f.email.value }, function (d) { S.login = { step: 'code', email: d.email, needsName: d.needsName }; render(); });
+      if (S.login.step === 'unlock') return call('unlock', { lock: keep('ikthus_lock'), passcode: f.passcode.value }, function (d) { S.login = { step: 'email' }; setToken(d.token, keep('ikthus_lock')); call('load', {}); });
       var L = S.login, code = L.step === 'pass' ? L.code : f.code.value;
-      call('signIn', { email: L.email, code: code, passcode: L.step === 'pass' ? f.passcode.value : '', name: f.name && f.name.value ? f.name.value : '' }, function (d) { if (d.needsPass) { S.login = { step: 'pass', email: L.email, code: code }; return render(); } S.login = { step: 'email' }; keep('ikthus_token', d.token); call('load', {}); });
+      call('signIn', { email: L.email, code: code, lock: L.email === keep('ikthus_ask'), passcode: L.step === 'pass' ? f.passcode.value : '', name: f.name && f.name.value ? f.name.value : '' }, function (d) { if (d.needsPass) { S.login = { step: 'pass', email: L.email, code: code }; return render(); } S.login = { step: 'email' }; setToken(d.token, d.lock); call('load', {}); });
     }
   };
 
@@ -87,11 +104,12 @@ var Ikthus = (function () {
   document.addEventListener('visibilitychange', function () { if (!document.hidden && S.me && !S.demo && !S.busy && !$('#dialog').open && S.view !== 'new' && S.view !== 'settings' && Date.now() - S.loadedAt > 60000) call('load', {}); });
 
   return {
-    S: S, esc: esc, peso: peso, day: day, icon: icon, has: has, call: call, send: send, toast: toast, dialog: dialog, closeDialog: closeDialog, go: go, render: render, LOGO: LOGO,
+    S: S, esc: esc, peso: peso, day: day, icon: icon, has: has, call: call, send: send, toast: toast, dialog: dialog, closeDialog: closeDialog, go: go, render: render, keep: keep, token: token, setToken: setToken, LOGO: LOGO,
     add: function (m) { modules.push(m); Object.assign(actions, m.actions); Object.assign(changes, m.changes); Object.assign(forms, m.forms); },
     start: function () {
       if (!window.IKTHUS_CONFIG.backend) { S.demo = IkthusDemo.start(); S.demoAs = 'requester@demo'; call('load', {}); return; }
-      if (keep('ikthus_token')) { S.starting = true; render(); call('load', {}).then(function () { S.starting = false; if (!S.me) render(); }); } else render();
+      startLocked();
+      if (token()) { S.starting = true; render(); call('load', {}).then(function () { S.starting = false; if (!S.me) render(); }); } else render();
     }
   };
 })();
