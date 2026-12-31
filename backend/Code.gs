@@ -892,6 +892,18 @@ var IkthusCore = (function () {
       return act.settings(me);
     };
 
+    // Turns the monthly report on or off for one person and leaves their other roles as they are.
+    act.reportAccess = function (me, p) {
+      need(me, 'admin');
+      var known = person(clean(p.email, 120).toLowerCase()), email = known ? known.email : emailOf(p.email), roles = rolesOf(email).filter(function (r) { return r !== 'reports'; });
+      if (!known && !p.on) fail('That person was not found.');
+      if (p.on) roles.push('reports');
+      if (known) store.update('People', known.id, { roles: roles.join(',') });
+      else { var name = clean(p.name, 80); if (!name) fail('Enter the person\'s name.'); store.insert('People', { id: store.uid(), email: email, name: name, roles: 'reports', createdAt: store.now() }); }
+      log(me, '', 'Report access ' + (p.on ? 'given' : 'removed'), email);
+      return act.settings(me);
+    };
+
     var READS = ['load', 'history', 'file', 'formRows', 'settings', 'money'];
     return {
       daily: function () { return store.lock(daily); }, fromForm: function () { return store.lock(fromForm); },

@@ -17,13 +17,31 @@
 
   /* Questions and replies */
   function thread(r) {
-    return r.talk.length ? '<div class="talk">' + r.talk.map(function (m) { return '<div class="msg' + (m.mine ? ' me' : '') + '"><small>' + esc(m.mine ? 'You' : m.who) + ', ' + esc(new Date(m.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</small><p>' + esc(m.text) + '</p></div>'; }).join('') + '</div>' : '';
+    var last = ''; return r.talk.length ? '<div class="talk">' + r.talk.map(function (m) {
+      var t = new Date(m.at), d = t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }), top = d !== last ? '<p class="when">' + d + '</p>' : ''; last = d;
+      return top + '<div class="msg' + (m.mine ? ' me' : '') + '"><small><b>' + esc(m.mine ? 'You' : m.who) + '</b>' + '</small><p>' + esc(m.text) + '</p><small>' + t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '</small></div>';
+    }).join('') + '</div>' : '';
+  }
+  // The whole conversation about one request. It looks for new replies while it is open.
+  var chatTimer;
+  function openChat(id, draft) {
+    var r = get(id); if (!r) return; var own = r.email === S.me.email, can = canWrite(r), decide = I.has('approver') && r.status === 'pending';
+    I.dialog('<div class="chat"><div class="dhead"><h2>' + esc(own ? 'Conversation with Finance and the approver' : 'Conversation with ' + r.payee) + '</h2><button class="btn plain" data-act="close">Close</button></div><button class="about" data-act="open" data-id="' + r.id + '"><span class="grow"><strong>' + esc(r.description) + '</strong><small>' + r.id + '. See the details</small></span><span class="end"><b>' + cash(r) + '</b>' + chip(r) + '</span></button>' +
+      '<div id="thread">' + (thread(r) || '<p class="soft none">No messages yet.</p>') + '</div>' +
+      (can ? '<form data-form="talk" data-id="' + r.id + '" class="write"><label><span class="hide">Message</span><textarea name="text" rows="2" maxlength="1000" required placeholder="' + (own ? 'Write your reply' : 'Ask or reply. They will get an email.') + '"></textarea></label><button class="btn main">Send</button></form>' : '<p class="note">This request is closed, so no more messages can be sent.</p>') +
+      (decide && r.amount ? '<div class="bar"><button class="btn plain" data-act="approve" data-id="' + r.id + '">Approve request</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button></div>' : '') + '</div>');
+    var box = document.querySelector('dialog .chat [name=text]'); if (box && draft) box.value = draft;
+    var t = document.getElementById('thread'); t.scrollTop = t.scrollHeight;
+    clearInterval(chatTimer); if (S.demo) return;
+    chatTimer = setInterval(function () {
+      var here = document.getElementById('thread'); if (!here || !document.getElementById('dialog').open) return clearInterval(chatTimer); if (S.busy || document.hidden) return;
+      var n = get(id).talk.length, text = document.querySelector('dialog [name=text]');
+      I.send('load', {}).then(function (d) { if (S.busy || !document.getElementById('thread')) return; S.requests = d.requests; var now = get(id); if (now && now.talk.length !== n) { openChat(id, text && text.value); I.toast('New message.'); } }, function () {});
+    }, 20000);
   }
   function canWrite(r) { return !r.auto && r.email && ['declined', 'cancelled'].indexOf(r.status) < 0 && (r.email === S.me.email || I.has('approver') || I.has('finance')); }
-  function writer(r) {
-    if (!canWrite(r)) return ''; var own = r.email === S.me.email;
-    return '<form data-form="talk" data-id="' + r.id + '" class="write"><label>' + (own ? (r.turn === 'requester' ? 'Your reply' : 'Message') : 'Question for ' + esc(r.payee)) + '<textarea name="text" rows="3" maxlength="1000" required></textarea></label><button class="btn ' + (own && r.turn === 'requester' ? 'main' : 'plain') + '">' + (own ? 'Send' : 'Send question') + '</button></form>';
-  }
+  // The latest message, which opens the whole conversation.
+  function chatTag(r) { var m = r.talk[r.talk.length - 1]; return m ? '<button class="chattag" data-act="chat" data-id="' + r.id + '">' + icon('chat') + '<span><b>' + many(r.talk.length, 'message') + '</b> ' + esc((m.mine ? 'You' : m.who) + ': ' + m.text) + '</span></button>' : ''; }
   // What the signed-in person needs to know about the conversation, in a few words.
   function turnChip(r) {
     if (!r.turn) return ''; var own = r.email === S.me.email;
@@ -34,6 +52,7 @@
   function home() {
     var todo = [], w = by('pending').length, a = by('approved').length, v = by('voucher').length;
     var q = mine().filter(function (r) { return r.turn === 'requester'; }); if (q.length) todo.push(['mine', 'chat', many(q.length, 'question') + ' for you to answer', 'pending']);
+    var nr = S.requests.filter(function (r) { return r.turn === 'team' && r.email !== S.me.email; }); if (nr.length) todo.push(['approvals', 'chat', many(nr.length, 'new reply', 'new replies'), 'talk']);
     if (I.has('approver') && w) todo.push(['approvals', 'check', many(w, 'request') + ' waiting for your approval', 'pending']);
     if (I.has('finance') && a) todo.push(['finance', 'cash', many(a, 'approved request') + ' to prepare', 'approved']);
     if (I.has('finance') && v) todo.push(['finance', 'print', many(v, 'voucher') + ' ready to release', 'voucher']);
@@ -125,10 +144,10 @@
 
   /* Approvals */
   function approvalsView() {
-    var w = by('pending'), all = F.atab === 'all', can = I.has('approver'), names = (S.approvers || []).join(' or ');
-    return head('Approvals', can ? '' : names ? 'You can follow these here. They wait for approval by ' + esc(names) + '.' : 'Nobody is set as approver yet. An app admin can choose one in Settings.') + tabs([['pending', 'Waiting', w.length], ['all', 'All requests']], F.atab, 'atab') + (all ? cards(S.requests) : w.length ? '<div class="approve">' + w.slice().reverse().map(function (r) {
-      return '<article class="card"><div class="shead"><div class="amt">' + cash(r) + '</div>' + turnChip(r) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + thread(r) +
-        (r.amount || !can ? '' : '<label>Amount to approve (₱)<input inputmode="decimal" id="amt-' + r.id + '" autocomplete="off"></label><p class="note">The form was sent without an amount.</p>') + '<div class="bar">' + (can ? '<button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button>' : '') + (canWrite(r) && r.email !== S.me.email ? '<button class="btn plain" data-act="askQuestion" data-id="' + r.id + '">Ask a question</button>' : '') + '<button class="btn link" data-act="open" data-id="' + r.id + '">Details</button></div></article>';
+    var w = by('pending'), all = F.atab === 'all', said = S.requests.filter(function (r) { return r.talk.length; }).sort(function (a, b) { return a.talk[a.talk.length - 1].at < b.talk[b.talk.length - 1].at ? 1 : -1; }), fresh = said.filter(function (r) { return r.turn === 'team' && r.email !== S.me.email; }).length, can = I.has('approver'), names = (S.approvers || []).join(' or ');
+    return head('Approvals', can ? '' : names ? 'You can follow these here. They wait for approval by ' + esc(names) + '.' : 'Nobody is set as approver yet. An app admin can choose one in Settings.') + tabs([['pending', 'Waiting', w.length], ['talk', 'Conversations', fresh], ['all', 'All requests']], F.atab, 'atab') + (all ? cards(S.requests) : F.atab === 'talk' ? (said.length ? '<div class="list">' + said.map(function (r) { var m = r.talk[r.talk.length - 1]; return '<button class="row" data-act="chat" data-id="' + r.id + '"><span class="grow"><strong>' + esc(r.payee) + ', ' + cash(r) + '</strong><small>' + esc(r.description) + '</small><span class="lastmsg">' + esc((m.mine ? 'You' : m.who) + ': ' + m.text) + '</span></span><span class="end"><small>' + many(r.talk.length, 'message') + '</small>' + (turnChip(r) || chip(r)) + '</span></button>'; }).join('') + '</div>' : empty('No conversations yet', 'When someone asks a question about a request, the whole conversation is kept here.')) : w.length ? '<div class="approve">' + w.slice().reverse().map(function (r) {
+      return '<article class="card"><div class="shead"><div class="amt">' + cash(r) + '</div>' + turnChip(r) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + chatTag(r) +
+        (r.amount || !can ? '' : '<label>Amount to approve (₱)<input inputmode="decimal" id="amt-' + r.id + '" autocomplete="off"></label><p class="note">The form was sent without an amount.</p>') + '<div class="bar">' + (can ? '<button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button>' : '') + (canWrite(r) && r.email !== S.me.email ? '<button class="btn plain" data-act="chat" data-id="' + r.id + '">' + (r.talk.length ? 'Open conversation' : 'Ask a question') + '</button>' : '') + '<button class="btn link" data-act="open" data-id="' + r.id + '">Details</button></div></article>';
     }).join('') + '</div>' : empty('Nothing to approve', can ? 'New requests will appear here, and you will get an email.' : 'New requests will appear here.'));
   }
   function files(r) {
@@ -149,7 +168,7 @@
     out += '<div class="tool"><label class="all"><input type="checkbox" data-change="all"' + (chosen.length === l.length ? ' checked' : '') + '>Select all</label><span class="soft">' + (chosen.length ? chosen.length + ' selected, ' + peso(sum(chosen)) : many(l.length, 'request') + ', ' + peso(sum(l))) + '</span></div>';
     out += '<div class="table">' + l.map(function (r) {
       return '<div class="tr edit' + (F.picked[r.id] ? ' on' : '') + '"><input type="checkbox" aria-label="Select ' + esc(r.payee) + '" data-change="one" data-id="' + r.id + '"' + (F.picked[r.id] ? ' checked' : '') + '><button class="what" data-act="open" data-id="' + r.id + '"><strong>' + (r.cvNo ? 'CV ' + esc(r.cvNo) + ', ' : '') + esc(r.payee) + '</strong><small>' + esc(r.description) + '</small><small>' + esc(place(r)) + ', ' + esc(r.type) + (r.auto ? '. Automatic' : '') + (r.ownApproval ? '. Approved by the requester' : '') + '</small></button><b class="num">' + peso(r.amount) + '</b>' +
-        '<label><span>Account</span><select data-change="field" data-k="account" data-id="' + r.id + '">' + opts(C.ACCOUNTS, r.account, tidy) + '</select></label><label><span>Deduct from</span><select data-change="field" data-k="fund" data-id="' + r.id + '">' + opts(C.FUNDS, r.fund) + '</select></label>' + (r.auto && t === 'approved' && !r.cvNo ? weeks(r) : '') + (r.bills && r.bills.length ? '<button class="billtag" data-act="billFor" data-id="' + r.id + '">' + icon('check') + 'Counts toward monthly bills for ' + monthName(r.bills[0].month) + '</button>' : '') + '</div>';
+        '<label><span>Account</span><select data-change="field" data-k="account" data-id="' + r.id + '">' + opts(C.ACCOUNTS, r.account, tidy) + '</select></label><label><span>Deduct from</span><select data-change="field" data-k="fund" data-id="' + r.id + '">' + opts(C.FUNDS, r.fund) + '</select></label>' + (r.auto && t === 'approved' && !r.cvNo ? weeks(r) : '') + chatTag(r) + (r.bills && r.bills.length ? '<button class="billtag" data-act="billFor" data-id="' + r.id + '">' + icon('check') + 'Counts toward monthly bills for ' + monthName(r.bills[0].month) + '</button>' : '') + '</div>';
     }).join('') + '</div><div class="bar stick">' + (t === 'approved' ? '<button class="btn main" data-act="make"' + (chosen.length ? '' : ' disabled') + '>' + icon('print') + 'Prepare ' + (chosen.length ? many(chosen.length, 'voucher') : 'vouchers') + '</button>'
       : '<button class="btn main" data-act="askRelease"' + (chosen.length ? '' : ' disabled') + '>Mark as released</button><button class="btn plain" data-act="printPicked"' + (chosen.length ? '' : ' disabled') + '>' + icon('print') + 'Print</button>') + '</div>';
     return out + (t === 'approved' ? formLink() : '');
@@ -181,12 +200,12 @@
 
   /* One request */
   function detail(r) {
-    var steps = ['pending', 'approved', 'voucher', 'released'], at = steps.indexOf(r.status), fin = I.has('finance') && (r.status === 'approved' || r.status === 'voucher'), own = r.email === S.me.email && r.status === 'pending';
+    var steps = ['pending', 'approved', 'voucher', 'released'], at = steps.indexOf(r.status), fin = I.has('finance') && (r.status === 'approved' || r.status === 'voucher'), own = r.email === S.me.email && r.status === 'pending', can = I.has('approver') && r.status === 'pending';
     var row = function (k, v) { return v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : ''; };
     return '<div class="dhead"><h2>' + cash(r) + '</h2><button class="btn plain" data-act="close">Close</button></div><p class="big">' + esc(r.description) + '</p>' +
       (at < 0 ? '<p>' + chip(r) + (r.decisionNote ? ' ' + esc(r.decisionNote) : '') + '</p>' : '<ol class="track">' + ['Sent', 'Approved', 'Voucher', 'Released'].map(function (s, i) { return '<li class="' + (i <= at ? 'ok' : '') + '">' + s + '</li>'; }).join('') + '</ol>') +
       '<dl>' + row('Request', r.id) + row('For', r.payee) + row('Sent by', r.submittedBy) + row('Under', r.side + ' / ' + place(r)) + row('Type', r.type) + row('Purpose', C.KINDS[r.kind]) + row('Center', r.center) + row('Activity', day(r.activityDate)) + row('CV number', r.cvNo) + (S.me.roles.length ? row('Account', tidy(r.account)) + row('Deduct from', r.fund) : '') + row('Released', r.releasedOn && day(r.releasedOn) + ' by ' + r.releasedBy) + (r.liquidatedAt ? row('Actual expense', peso(r.actual)) + row('Returned', peso(r.returned)) : '') + (I.has('finance') ? row('In report', r.reportNote) : '') + '</dl>' + files(r) + (r.email === S.me.email && at >= 0 && !r.liquidatedAt ? '<div class="files"><button class="btn plain" data-act="more" data-id="' + r.id + '">' + icon('camera') + 'Add receipts</button></div>' : '') +
-      '<div class="bar">' + (I.has('finance') && !r.auto && at >= 1 ? '<button class="btn plain" data-act="billFor" data-id="' + r.id + '">Monthly bill</button>' : '') + (fin ? '<button class="btn plain" data-act="askEdit" data-id="' + r.id + '">Change details</button>' : '') + (r.cvNo && I.has('finance') && at >= 2 ? '<button class="btn plain" data-act="printOne" data-id="' + r.id + '">' + icon('print') + 'Voucher</button>' : '') + (own || fin ? '<button class="btn danger" data-act="askCancel" data-id="' + r.id + '">Cancel request</button>' : '') + '</div>' + (r.talk.length || canWrite(r) ? '<h3>Questions and replies</h3>' + thread(r) + writer(r) : '') + '<h3>History</h3><ul class="log" id="log"><li class="soft">Loading…</li></ul>';
+      (can && !r.amount ? '<label>Amount to approve (₱)<input inputmode="decimal" id="amt-' + r.id + '" autocomplete="off"></label>' : '') + '<div class="bar">' + (can ? '<button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button>' : '') + (I.has('finance') && !r.auto && at >= 1 ? '<button class="btn plain" data-act="billFor" data-id="' + r.id + '">Monthly bill</button>' : '') + (fin ? '<button class="btn plain" data-act="askEdit" data-id="' + r.id + '">Change details</button>' : '') + (r.cvNo && I.has('finance') && at >= 2 ? '<button class="btn plain" data-act="printOne" data-id="' + r.id + '">' + icon('print') + 'Voucher</button>' : '') + (own || fin ? '<button class="btn danger" data-act="askCancel" data-id="' + r.id + '">Cancel request</button>' : '') + '</div>' + (r.talk.length || canWrite(r) ? '<h3>Conversation</h3>' + thread(r) + '<p class="gap"><button class="btn ' + (r.email === S.me.email && r.turn === 'requester' ? 'main' : 'plain') + '" data-act="chat" data-id="' + r.id + '">' + icon('chat') + (r.talk.length ? 'Open conversation' + (canWrite(r) ? ' and reply' : '') : r.email === S.me.email ? 'Send a message' : 'Ask a question') + '</button></p>' : '') + '<h3>History</h3><ul class="log" id="log"><li class="soft">Loading…</li></ul>';
   }
   function ask(title, body, form, id, btn, danger) { I.dialog('<form data-form="' + form + '" data-id="' + (id || '') + '"><h2>' + title + '</h2>' + body + '<div class="bar"><button class="btn ' + (danger ? 'danger' : 'main') + '">' + btn + '</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }
   function openOne(id) { var r = get(id); if (!r) return; I.dialog(detail(r)); I.send('history', { id: r.id }).then(function (l) { var u = document.getElementById('log'); if (u) u.innerHTML = l.map(function (x) { return '<li><b>' + esc(x.action) + '</b> ' + esc(x.who) + ', ' + esc(new Date(x.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + (x.note ? '<br>' + esc(x.note) : '') + '</li>'; }).join(''); }, function (e) { I.toast(e.message, true); }); }
@@ -208,8 +227,8 @@
     home: home, views: { 'new': newView, mine: myView, approvals: approvalsView, finance: financeView },
     actions: {
       startNew: function () { F.draft = null; I.go('new'); },
-      todo: function (el) { if (el.dataset.view === 'finance') F.tab = el.dataset.tab; else F.atab = 'pending'; I.go(el.dataset.view); },
-      askQuestion: function (el) { var r = get(el.dataset.id); ask('Ask ' + esc(r.payee) + ' a question', '<p>' + esc(r.description) + '</p>' + thread(r) + '<label>Your question<textarea name="text" rows="4" maxlength="1000" required></textarea></label><p class="note">They will get an email with a link to reply in the app. The request keeps waiting until it is approved or declined.</p>', 'question', r.id, 'Send question'); },
+      todo: function (el) { if (el.dataset.view === 'finance') F.tab = el.dataset.tab; else F.atab = el.dataset.tab === 'talk' ? 'talk' : 'pending'; I.go(el.dataset.view); },
+      chat: function (el) { openChat(el.dataset.id); },
       pick: function (el) { var d = F.draft, k = el.dataset.k; if (d[k] !== el.dataset.v) { if (k === 'side') { d.center = d.area = d.unit = d.kind = ''; } if (k === 'area') d.kind = ''; } d[k] = el.dataset.v; d.step = k === 'side' ? 2 : k === 'center' ? 3 : 4; I.render(); window.scrollTo(0, 0); },
       stepBack: function () { saveDraft(); var d = F.draft; d.step = d.step === 4 ? (d.side === 'Operation' ? 3 : 2) : d.step - 1; I.render(); },
       dropFile: function (el) { if (!F.more) saveDraft(); holder().files.splice(Number(el.dataset.i), 1); redraw(); },
@@ -225,7 +244,7 @@
           I.dialog('<div class="dhead"><h2>Receipt</h2><button class="btn plain" data-act="close">Close</button></div>' + (/^image\//.test(f.mime) ? '<img class="receipt" alt="Receipt" src="' + url + '">' : '<p><a class="btn main" target="_blank" rel="noopener" href="' + url + '">Open the PDF</a></p>'), true);
         });
       },
-      approve: function (el) { var x = document.getElementById('amt-' + el.dataset.id); if (x && !x.value.trim()) { x.focus(); return I.toast('Enter the amount to approve.', true); } I.call('decide', { id: el.dataset.id, approve: true, amount: x ? x.value : '' }, done('Approved and sent to Finance.')); },
+      approve: function (el) { var x = (el.closest('article, dialog') || document).querySelector('#amt-' + el.dataset.id); if (x && !x.value.trim()) { x.focus(); return I.toast('Enter the amount to approve.', true); } I.call('decide', { id: el.dataset.id, approve: true, amount: x ? x.value : '' }, done('Approved and sent to Finance.')); },
       askDecline: function (el) { ask('Decline this request?', reason('Reason, which the requester will see'), 'decline', el.dataset.id, 'Decline', true); },
       askCancel: function (el) { ask('Cancel this request?', reason('Reason'), 'cancel', el.dataset.id, 'Cancel request', true); },
       askEdit: function (el) { var r = get(el.dataset.id); ask('Change details', '<label>Description<textarea name="description" rows="3" maxlength="300" required>' + esc(r.description) + '</textarea></label><label>Amount (₱)<input name="amount" inputmode="decimal" required value="' + r.amount + '"></label><label>Reason, if the amount changes<input name="note" maxlength="300"></label><p class="note">A higher amount goes back to the approver first.</p>', 'edit', r.id, 'Save changes'); },
@@ -252,8 +271,7 @@
         saveDraft(); var d = F.draft; if (d.type === 'Reimbursement' && !(d.files || []).length) { document.getElementById('receipts').scrollIntoView({ block: 'center' }); return I.toast('Add a photo of the receipt so you can be paid back.', true); }
         I.call('submit', d, function () { F.draft = null; I.go('mine'); I.toast('Sent for approval.'); });
       },
-      question: function (f) { I.call('message', { id: f.dataset.id, text: f.text.value }, done('Question sent.')); },
-      talk: function (f) { var id = f.dataset.id; I.call('message', { id: id, text: f.text.value }, function () { I.render(); openOne(id); I.toast('Sent.'); }); },
+      talk: function (f) { var id = f.dataset.id; I.call('message', { id: id, text: f.text.value }, function () { I.render(); openChat(id); I.toast('Sent.'); }); },
       decline: function (f) { I.call('decide', { id: f.dataset.id, approve: false, note: f.note.value }, done('Declined. The requester was told why.')); },
       cancel: function (f) { I.call('cancel', { id: f.dataset.id, note: f.note.value }, done('Request cancelled.')); },
       edit: function (f) { I.call('edit', { id: f.dataset.id, description: f.description.value, amount: f.amount.value, note: f.note.value }, function () { var back = get(f.dataset.id).status === 'pending'; done(back ? 'Saved and sent back for approval.' : 'Changes saved.')(); }); },

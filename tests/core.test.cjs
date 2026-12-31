@@ -144,3 +144,10 @@ test('questions and replies on a request reach the right people', () => {
   s.tables.Messages.forEach(m => { m.at = '2020-01-01T00:00:00.000Z'; }); go('a', 'decide', { id, approve: true }); A.equal(see('a').turn, ''); go('f', 'message', { id, text: 'Which day?' }); A.equal(see('r').turn, 'requester');
   go('f', 'cancel', { id, note: 'x' }); A.throws(() => go('r', 'message', { id, text: 'hi' }), /closed/);
 });
+test('report access is given and removed by an admin, without touching other roles', () => {
+  const { s, go } = world(), roles = e => s.tables.People.find(p => p.email === e).roles;
+  A.throws(() => go('r', 'money', {}), /not allowed/); A.throws(() => go('f', 'reportAccess', { email: 'r@x.co', on: true }), /not allowed/);
+  go('m', 'reportAccess', { email: 'r@x.co', on: true }); go('m', 'reportAccess', { email: 'r@x.co', on: true }); A.equal(roles('r@x.co'), 'reports'); A.equal(go('r', 'money', {}).editable, false); A.throws(() => go('r', 'saveBill', { name: 'x', amount: 1 }), /not allowed/);
+  go('m', 'reportAccess', { email: 'a@x.co', on: true }); A.equal(roles('a@x.co'), 'approver,reports'); go('m', 'reportAccess', { email: 'a@x.co', on: false }); A.equal(roles('a@x.co'), 'approver');
+  go('m', 'reportAccess', { email: 'r@x.co', on: false }); A.throws(() => go('r', 'money', {}), /not allowed/); A.throws(() => go('m', 'reportAccess', { email: 'new@x.co', on: true }), /name/); go('m', 'reportAccess', { email: 'new@x.co', name: 'New', on: true }); A.equal(roles('new@x.co'), 'reports');
+});

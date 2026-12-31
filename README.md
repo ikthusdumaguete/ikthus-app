@@ -43,7 +43,7 @@ The approver, or Finance, can press **Ask a question** on any open request. The 
 
 ## Monthly report
 
-People with the Finance role, and anyone given "See the monthly money report" in Settings, can open **Report**. It reads each month's financial report in Drive for money in, money out and what every fund has left, without counting transfers and bank movements. It also lists the monthly bills, what was released toward each, and what is still to pay. A request counts toward a bill when its description has the bill's words; Finance can change this on the request.
+People with the Finance role, and anyone added under **Who can see this** on the report (also in Settings), can open **Report**. It reads each month's financial report in Drive for money in, money out and what every fund has left, without counting transfers and bank movements. It also lists the monthly bills, what was released toward each, and what is still to pay. A request counts toward a bill when its description has the bill's words; Finance can change this on the request.
 
 ## Protecting a shared email
 

@@ -23,7 +23,7 @@ var IkthusDemo = (function () {
       readReport: function (m) {
         if (store.noReport) return { ok: false, message: 'There is no report for this month yet.' };
         var out = report.filter(function (e) { return e.date.slice(0, 7) === m; }).reduce(function (a, e) { return a + e.amount; }, 0), k = Number(m.slice(5)), inn = 90000 + k * 7300, old = 60000 + k * 5100;
-        return { ok: true, name: 'Demo report', money_in: inn, money_out: old + out, general: 95000 + inn - old - out, remaining: 160500 + inn - old - out, funds: [{ name: 'General Fund', end: 95000 + inn - old - out }, { name: 'Missions', end: 16500 }, { name: 'Church Equipments', end: 38000 }, { name: 'Reserves', end: 11000 }], inBy: [{ name: 'Tithes and Offering', amount: inn }], outBy: [{ name: 'Other expenses', amount: old + out }] };
+        return { ok: true, name: 'Demo report', money_in: inn, money_out: old + out, general: 95000 + inn - old - out, remaining: 160500 + inn - old - out, funds: [{ name: 'General Fund', end: 95000 + inn - old - out }, { name: 'Missions', end: 16500 }, { name: 'Church Equipments', end: 38000 }, { name: 'Reserves', end: 11000 }], inBy: [{ name: 'Tithes and Offering', amount: inn }], outBy: [['General | Rental Expense', .27], ['General | Utilities Expense', .08], ['Personnel | Love Gift Expense', .22], ['Personnel | Rental Allowance', .06], ['Worship | Rental Expense', .13], ['Worship | Supplies and Material Expenses', .04], ['Ministry | Subsistence Expenses', .06], ['Discipleship | Supplies and Material Expenses', .05], ['Missional | Special Offering', .03], ['Special Events', .06]].map(function (x) { return { name: x[0], amount: Math.round((old + out) * x[1]) }; }) };
       },
       formRows: function () { return store.form || []; }
     };
