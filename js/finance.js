@@ -167,7 +167,7 @@
     if (!l.length) return out + empty(t === 'approved' ? 'Nothing to prepare' : 'Nothing to release', t === 'approved' ? 'Approved requests arrive here by themselves.' : 'Vouchers you prepare will wait here until the cash is handed over.') + (t === 'approved' ? formLink() : '');
     out += '<div class="tool"><label class="all"><input type="checkbox" data-change="all"' + (chosen.length === l.length ? ' checked' : '') + '>Select all</label><span class="soft">' + (chosen.length ? chosen.length + ' selected, ' + peso(sum(chosen)) : many(l.length, 'request') + ', ' + peso(sum(l))) + '</span></div>';
     out += '<div class="table">' + l.map(function (r) {
-      return '<div class="tr edit' + (F.picked[r.id] ? ' on' : '') + '"><input type="checkbox" aria-label="Select ' + esc(r.payee) + '" data-change="one" data-id="' + r.id + '"' + (F.picked[r.id] ? ' checked' : '') + '><button class="what" data-act="open" data-id="' + r.id + '"><strong>' + (r.cvNo ? 'CV ' + esc(r.cvNo) + ', ' : '') + esc(r.payee) + '</strong><small>' + esc(r.description) + '</small><small>' + esc(place(r)) + ', ' + esc(r.type) + (r.auto ? '. Automatic' : '') + (r.ownApproval ? '. Approved by the requester' : '') + '</small></button><b class="num">' + peso(r.amount) + '</b>' +
+      return '<div class="tr edit' + (F.picked[r.id] ? ' on' : '') + '"><input type="checkbox" aria-label="Select ' + esc(r.payee) + '" data-change="one" data-id="' + r.id + '"' + (F.picked[r.id] ? ' checked' : '') + '><button class="what" data-act="open" data-id="' + r.id + '"><strong>' + (r.cvNo ? 'CV ' + esc(r.cvNo) + ', ' : '') + esc(r.payee) + '</strong><small>' + esc(r.description) + '</small><small>' + esc(place(r)) + ', ' + esc(r.type) + (r.auto ? '. Automatic' : '') + (receiptsOf(r).length ? '. ' + many(receiptsOf(r).length, 'receipt') + ' attached' : '') + (r.ownApproval ? '. Approved by the requester' : '') + '</small></button><b class="num">' + peso(r.amount) + '</b>' +
         '<label><span>Account</span><select data-change="field" data-k="account" data-id="' + r.id + '">' + opts(C.ACCOUNTS, r.account, tidy) + '</select></label><label><span>Deduct from</span><select data-change="field" data-k="fund" data-id="' + r.id + '">' + opts(C.FUNDS, r.fund) + '</select></label>' + (r.auto && t === 'approved' && !r.cvNo ? weeks(r) : '') + chatTag(r) + (r.bills && r.bills.length ? '<button class="billtag" data-act="billFor" data-id="' + r.id + '">' + icon('check') + 'Counts toward monthly bills for ' + monthName(r.bills[0].month) + '</button>' : '') + '</div>';
     }).join('') + '</div><div class="bar stick">' + (t === 'approved' ? '<button class="btn main" data-act="make"' + (chosen.length ? '' : ' disabled') + '>' + icon('print') + 'Prepare ' + (chosen.length ? many(chosen.length, 'voucher') : 'vouchers') + '</button>'
       : '<button class="btn main" data-act="askRelease"' + (chosen.length ? '' : ' disabled') + '>Mark as released</button><button class="btn plain" data-act="printPicked"' + (chosen.length ? '' : ' disabled') + '>' + icon('print') + 'Print</button>') + '</div>';
@@ -193,9 +193,43 @@
       '<footer><div><span>Prepared by:</span><b class="u">' + esc(S.settings.preparedBy) + '</b><small>' + esc(S.settings.preparedTitle) + '</small><p>Date Prepared: <span class="u">' + esc(date) + '</span></p></div><div><span>Received by:</span><b class="u">' + esc(r.payee) + '</b><small>(Printed Name &amp; Signature)</small><p>Date Received: <span class="u"></span></p></div></footer></section>';
   }
   function sheets(list) { var o = ''; for (var i = 0; i < list.length; i += 2) o += '<div class="sheet">' + voucher(list[i]) + (list[i + 1] ? '<div class="cut"></div>' + voucher(list[i + 1]) : '') + '</div>'; return o; }
+  /* Receipts print after the vouchers, one to a page, so they are not forgotten. */
+  function receiptsOf(r) { return (r.files || []).map(function (f) { return f.id; }).concat(C.formFiles(r)); }
+  var kept = {}; // receipts already fetched, while the app stays open
+  function pdfPages(f) {
+    return import(new URL('vendor/pdfjs/pdf.min.mjs', document.baseURI).href).then(function (lib) {
+      lib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', document.baseURI).href;
+      return lib.getDocument({ data: Uint8Array.from(atob(f.data), function (c) { return c.charCodeAt(0); }) }).promise;
+    }).then(function (doc) {
+      var out = [], step = function (n) {
+        if (n > Math.min(doc.numPages, 20)) return out;
+        return doc.getPage(n).then(function (pg) { var v = pg.getViewport({ scale: 1500 / pg.getViewport({ scale: 1 }).width }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height; return pg.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: v }).promise.then(function () { out.push(c.toDataURL('image/jpeg', 0.85)); return step(n + 1); }); });
+      }; return step(1);
+    });
+  }
+  function fetchReceipt(r, fileId) {
+    if (kept[fileId]) return Promise.resolve(kept[fileId]);
+    return I.send('file', { id: r.id, fileId: fileId }).then(function (f) {
+      if (f.mime === 'application/pdf') return pdfPages(f);
+      var im = new Image(); im.src = 'data:' + f.mime + ';base64,' + f.data; return im.decode().then(function () { return [im.src]; });
+    }).then(function (pages) { return kept[fileId] = pages; }, function () { return null; });
+  }
+  function slip(r, src, n, of) {
+    return '<div class="sheet slip"><header>' + I.LOGO + '<div><b>Receipt ' + n + ' of ' + of + ' for CV ' + esc(r.cvNo) + '</b><span>' + esc(r.payee) + ', ' + peso(r.amount) + '. ' + esc(C.fullDescription(r)) + '</span></div></header><div class="shot">' + (src ? '<img alt="Receipt for CV ' + esc(r.cvNo) + '" src="' + src + '">' : '<p>This receipt could not be shown here.<br>Please open it from request ' + esc(r.id) + ' and print it separately.</p>') + '</div></div>';
+  }
+  function slips() { return F.slips.map(function (x) { return (x.pages || [null]).map(function (p) { return { r: x.r, src: p }; }); }).reduce(function (a, b) { return a.concat(b); }, []).map(function (x, i, all) { var same = all.filter(function (y) { return y.r === x.r; }); return slip(x.r, x.src, same.indexOf(x) + 1, same.length); }); }
+  function drawPreview(left) {
+    var box = document.getElementById('slips'); if (!box) return; var l = slips(), use = !F.noSlips, v = Math.ceil(F.printing.length / 2), bad = F.slips.filter(function (x) { return !x.pages; }).length;
+    box.innerHTML = use ? l.join('') : ''; document.getElementById('pcount').textContent = many(F.printing.length, 'voucher') + (F.jobs && use ? ' and ' + many(F.jobs, 'receipt') : '') + ', ' + (left && use ? 'getting the receipts…' : many(v + (use ? l.length : 0), 'page'));
+    document.getElementById('pbtn').disabled = !!(left && use);
+    document.getElementById('pbad').innerHTML = bad && use ? '<p class="note">' + many(bad, 'receipt') + ' could not be shown. The page says which request to open.</p>' : '';
+  }
   function preview(ids) {
-    var l = ids.map(get).filter(function (r) { return r && r.cvNo; }).sort(function (a, b) { return a.cvNo - b.cvNo; }); F.printing = l;
-    I.dialog('<div class="dhead"><h2>' + many(l.length, 'voucher') + ', ' + many(Math.ceil(l.length / 2), 'page') + '</h2><button class="btn plain" data-act="close">Close</button><button class="btn main" data-act="print">' + icon('print') + 'Print</button></div><div class="preview">' + sheets(l) + '</div>', true);
+    var l = ids.map(get).filter(function (r) { return r && r.cvNo; }).sort(function (a, b) { return a.cvNo - b.cvNo; }), run = F.run = {}, jobs = []; F.printing = l; F.slips = [];
+    l.forEach(function (r) { receiptsOf(r).forEach(function (f) { jobs.push([r, f]); }); }); F.jobs = jobs.length;
+    I.dialog('<div class="dhead"><h2 id="pcount" aria-live="polite"></h2><button class="btn plain" data-act="close">Close</button><button class="btn main" id="pbtn" data-act="print">' + icon('print') + 'Print</button></div>' + (jobs.length ? '<label class="all"><input type="checkbox" data-change="slips"' + (F.noSlips ? '' : ' checked') + '>Print the receipts too, on their own pages</label>' : '<p class="soft">No receipts were attached to ' + (l.length === 1 ? 'this request.' : 'these requests.') + '</p>') + '<div id="pbad"></div><div class="preview">' + sheets(l) + '<div id="slips"></div></div>', true);
+    F.left = jobs.length; drawPreview(F.left);
+    (function next() { var j = jobs.shift(); if (!j || F.run !== run) return; fetchReceipt(j[0], j[1]).then(function (pages) { if (F.run !== run) return; F.slips.push({ r: j[0], pages: pages }); F.left--; drawPreview(F.left); next(); }); })();
   }
 
   /* One request */
@@ -250,13 +284,14 @@
       askEdit: function (el) { var r = get(el.dataset.id); ask('Change details', '<label>Description<textarea name="description" rows="3" maxlength="300" required>' + esc(r.description) + '</textarea></label><label>Amount (₱)<input name="amount" inputmode="decimal" required value="' + r.amount + '"></label><label>Reason, if the amount changes<input name="note" maxlength="300"></label><p class="note">A higher amount goes back to the approver first.</p>', 'edit', r.id, 'Save changes'); },
       make: function () { var ids = picked(); I.call('makeVouchers', { ids: ids }, function () { F.tab = 'voucher'; F.picked = {}; ids.forEach(function (id) { F.picked[id] = true; }); I.render(); preview(ids); }); },
       printPicked: function () { preview(picked()); }, printOne: function (el) { preview([el.dataset.id]); },
-      print: function () { if (S.demo && window.self !== window.top) return I.toast('This preview window cannot print. Printing works on the app\'s own website.', true); document.getElementById('print').innerHTML = sheets(F.printing); window.print(); },
+      print: function () { if (S.demo && window.self !== window.top) return I.toast('This preview window cannot print. Printing works on the app\'s own website.', true); var box = document.getElementById('print'); box.innerHTML = sheets(F.printing) + (F.noSlips ? '' : slips().join('')); Promise.all(Array.prototype.map.call(box.querySelectorAll('img'), function (i) { return i.decode().catch(function () {}); })).then(function () { window.print(); }); },
       askRelease: function () { var l = picked().map(get); ask('Release ' + many(l.length, 'voucher') + '?', '<p class="big">' + peso(sum(l)) + '</p><p>Confirm that the cash was handed over. The app will add ' + (l.length === 1 ? 'it' : 'them') + ' to the financial report and tell the ' + (l.length === 1 ? 'requester.' : 'requesters.') + '</p>', 'release', '', 'Yes, released'); },
       askSettle: function (el) { var r = get(el.dataset.id); ask('Settle receipts', '<p>' + esc(r.payee) + ' received ' + peso(r.amount) + ' under CV ' + esc(r.cvNo) + '.</p>' + (r.files.length ? '' : '<p class="soft">No receipt photos were sent in the app.</p>') + '<label>Total of the receipts (₱)<input name="actual" inputmode="decimal" required></label><p class="note">The app works out the change to be returned.</p>', 'settle', r.id, 'Save'); },
       retry: function () { I.call('retryReport', {}, function () { I.render(); var n = by('released').filter(function (r) { return r.report !== 'yes'; }); I.toast(n.length ? n[0].reportNote : 'All released requests are in the report.', !!n.length); }); },
       formRows: function () { I.call('formRows', {}, function (l) { if (!l.length) return I.toast('There are no open requests in the Google Form list.'); I.dialog('<form data-form="import"><h2>Open Google Form requests</h2><p class="soft">Choose the ones to send for approval.</p><div class="imports">' + l.map(function (f) { return '<label><input type="checkbox" name="s" value="' + esc(f.source) + '"><span><b>' + esc(f.name) + ', ' + cash({ amount: Number(f.amount) }) + '</b><small>' + esc(f.description) + (f.submitted ? '. Sent ' + esc(f.submitted) : '') + '</small></span></label>'; }).join('') + '</div><div class="bar"><button class="btn main">Send for approval</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }); }
     },
     changes: {
+      slips: function (el) { F.noSlips = !el.checked; drawPreview(F.left); },
       area: function (el) { var d = F.draft; d.area = el.value; d.unit = d.kind = ''; I.render(); var u = document.querySelector('[name=unit]'); (u || document.querySelector('[name=area]')).focus(); },
       unit: function (el) { F.draft.unit = el.value; document.querySelector('[data-form=place] .btn.main').disabled = !el.value; },
       type: function (el) { document.getElementById('need').textContent = need(el.value); document.getElementById('receipts').classList.toggle('must', el.value === 'Reimbursement'); },

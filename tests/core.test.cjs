@@ -151,3 +151,7 @@ test('report access is given and removed by an admin, without touching other rol
   go('m', 'reportAccess', { email: 'a@x.co', on: true }); A.equal(roles('a@x.co'), 'approver,reports'); go('m', 'reportAccess', { email: 'a@x.co', on: false }); A.equal(roles('a@x.co'), 'approver');
   go('m', 'reportAccess', { email: 'r@x.co', on: false }); A.throws(() => go('r', 'money', {}), /not allowed/); A.throws(() => go('m', 'reportAccess', { email: 'new@x.co', on: true }), /name/); go('m', 'reportAccess', { email: 'new@x.co', name: 'New', on: true }); A.equal(roles('new@x.co'), 'reports');
 });
+test('old form receipts can be read for printing, but only the ones on that request', () => {
+  const { s, go, ask } = world(), r = ask(), id = 'A'.repeat(30); s.update('Requests', r.id, { formReceipts: 'https://drive.google.com/open?id=' + id + ', https://evil.example/open?id=' + 'B'.repeat(30) });
+  s.readFile = x => ({ id: x }); A.equal(go('f', 'file', { id: r.id, fileId: id }).id, id); A.throws(() => go('f', 'file', { id: r.id, fileId: 'B'.repeat(30) }), /not found/);
+});

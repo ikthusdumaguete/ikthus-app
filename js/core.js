@@ -113,6 +113,8 @@ var IkthusCore = (function () {
     return [base - 1, base, base + 1].map(function (v) { return [Math.abs(v * 12 + Number(n) - at), v + '-' + n]; }).sort(function (a, b) { return a[0] - b[0]; })[0][1];
   }
 
+  /* Receipts sent through the old Google Form are links to Drive files. This returns their ids. */
+  function formFiles(r) { return String(r.formReceipts || '').split(/[,\s]+/).map(function (u) { var m = /^https:\/\/drive\.google\.com\//.test(u) && u.match(/(?:[?&]id=|\/d\/)([-\w]{20,})/); return m ? m[1] : ''; }).filter(Boolean); }
   function fail(msg) { var e = new Error(msg); e.friendly = true; throw e; }
   function clean(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, max || 200); }
   function money(v) {
@@ -537,7 +539,7 @@ var IkthusCore = (function () {
     act.history = function (me, p) { if (!sees(me, find(p.id))) fail('You cannot open this request.'); return store.list('Log').filter(function (l) { return l.requestId === p.id; }); };
     act.file = function (me, p) {
       var r = find(p.id); if (!sees(me, r)) fail('You cannot open this request.');
-      if (!view(r).files.some(function (f) { return f.id === p.fileId; })) fail('That file was not found.');
+      if (!view(r).files.some(function (f) { return f.id === p.fileId; }) && formFiles(r).indexOf(p.fileId) < 0) fail('That file was not found.');
       return store.readFile(p.fileId);
     };
 
@@ -636,6 +638,6 @@ var IkthusCore = (function () {
     };
   }
 
-  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, sundays: sundays, addMonths: addMonths, monthIn: monthIn, weekLabel: weekLabel, fullDescription: fullDescription, md: md, suggestAccount: suggestAccount };
+  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, sundays: sundays, addMonths: addMonths, monthIn: monthIn, weekLabel: weekLabel, fullDescription: fullDescription, formFiles: formFiles, md: md, suggestAccount: suggestAccount };
 })();
 if (typeof module !== 'undefined') module.exports = IkthusCore;
