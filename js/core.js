@@ -195,6 +195,7 @@ var IkthusCore = (function () {
         me: me, today: store.today(),
         approvers: watch ? store.list('People').filter(function (p) { return String(p.roles || '').split(',').indexOf('approver') >= 0; }).map(function (p) { return p.name; }) : [],
         requests: store.list('Requests').filter(function (r) { return sees(me, r); }).map(function (r) { var o = view(r); o.talk = said[r.id] || []; o.turn = turn(r, o.talk); return o; }).reverse(),
+        tithesDue: me.roles.indexOf('finance') >= 0 ? uncounted(counts()).length : 0,
         settings: { preparedBy: store.setting('preparedBy') || '', preparedTitle: store.setting('preparedTitle') || 'Finance Officer' }
       };
     }
@@ -512,6 +513,58 @@ var IkthusCore = (function () {
       return moneyFor(me, p.month);
     };
 
+    /* Sunday tithes. Each Sunday and center is its own count. "sunday" is when it was given, "countedOn" is when it was counted,
+       and the money is reported in the month it was counted, so a finished month never changes. */
+    var SIDES = ['South', 'North'];
+    function counts() { return store.list('Tithes').map(function (t) { return { id: t.id, sunday: t.sunday, center: t.center, amount: Number(t.amount), envelopes: Number(t.envelopes), countedOn: t.countedOn, countedBy: t.countedBy, savedBy: t.savedBy, report: t.report, reportNote: t.reportNote, none: t.report === 'none' }; }); }
+    function uncounted(list) {
+      var from = store.setting('tithesFrom'), have = {}, out = []; if (!from) return out; list.forEach(function (t) { have[t.id] = 1; });
+      for (var d = from; d <= store.today(); d = addDays(d, 7)) { var left = SIDES.filter(function (c) { return !have[d + '|' + c]; }); if (left.length) out.push({ sunday: d, centers: left }); }
+      return out;
+    }
+    act.tithes = function (me) { need(me, 'finance'); var l = counts(); return { list: l.sort(function (a, b) { return a.sunday < b.sunday ? 1 : a.sunday > b.sunday ? -1 : a.center < b.center ? 1 : -1; }), missing: uncounted(l), from: store.setting('tithesFrom') || '' }; };
+    function putTithes(t, before) {
+      var res; try { res = store.writeTithes(t.none ? null : { sunday: t.sunday, center: t.center, amount: t.amount, envelopes: t.envelopes, countedOn: t.countedOn }, before); } catch (e) { res = { ok: false, message: e.message }; }
+      forgetMonth(t.countedOn.slice(0, 7)); if (before) forgetMonth(before.countedOn.slice(0, 7)); return res;
+    }
+    act.saveTithes = function (me, p) {
+      need(me, 'finance');
+      var on = String(p.countedOn || ''), rows = p.rows || [], seen = {}, old = {}; counts().forEach(function (t) { old[t.id] = t; });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(on) || on > store.today()) fail('Choose the date you counted. It cannot be a future date.');
+      if (!rows.length) fail('Enter at least one count.');
+      rows = rows.map(function (r) {
+        var where = r.sunday && /^\d{4}-\d{2}-\d{2}$/.test(r.sunday) ? md(r.sunday) + ', ' + r.center : '', id = r.sunday + '|' + r.center;
+        if (!where || new Date(r.sunday + 'T00:00:00Z').getUTCDay() !== 0 || SIDES.indexOf(r.center) < 0 || seen[id]) fail('Choose a Sunday, and South or North.'); seen[id] = 1;
+        if (r.sunday > on) fail(where + ': the count cannot be dated before that Sunday.');
+        if (r.none) return { id: id, sunday: r.sunday, center: r.center, amount: 0, envelopes: 0, countedOn: on, none: true };
+        var env = Number(String(r.envelopes == null ? '' : r.envelopes).replace(/[,\s]/g, '') || NaN), amount; if (!(env >= 0) || env % 1 || env > 5000) fail(where + ': enter the number of envelopes, or 0.');
+        try { amount = money(r.amount); } catch (e) { fail(where + ': ' + e.message); }
+        return { id: id, sunday: r.sunday, center: r.center, amount: amount, envelopes: env, countedOn: on };
+      });
+      rows.forEach(function (t) {
+        var was = old[t.id], row = { sunday: t.sunday, center: t.center, amount: String(t.amount), envelopes: String(t.envelopes), countedOn: t.countedOn, countedBy: clean(p.countedBy, 120), savedBy: me.name, savedAt: store.now() };
+        var inReport = was && was.report === 'yes' ? was : null, res = t.none && !inReport ? { ok: true } : putTithes(t, inReport);
+        // If the old row could not be taken out of the report, the old count is kept so the two still match.
+        if (inReport && !res.ok) fail(res.message);
+        row.report = t.none ? 'none' : res.ok ? 'yes' : 'no'; row.reportNote = clean(res.message, 250);
+        if (was) store.update('Tithes', t.id, row); else { row.id = t.id; store.insert('Tithes', row); }
+        log(me, '', (was ? 'Tithes changed, ' : 'Tithes counted, ') + t.sunday + ' ' + t.center, t.none ? 'No collection' : peso(t.amount) + ', ' + t.envelopes + ' envelopes, counted ' + t.countedOn + (was ? ' (was ' + peso(was.amount) + ', ' + was.envelopes + ' envelopes, counted ' + was.countedOn + ')' : ''));
+      });
+      return act.tithes(me);
+    };
+    act.removeTithes = function (me, p) {
+      need(me, 'finance'); var t = counts().filter(function (x) { return x.id === p.id; })[0]; if (!t) fail('That count was not found.');
+      if (t.report === 'yes') { var res = store.writeTithes(null, t); if (!res.ok) fail(res.message); forgetMonth(t.countedOn.slice(0, 7)); }
+      store.remove('Tithes', t.id); log(me, '', 'Tithes removed, ' + t.sunday + ' ' + t.center, peso(t.amount) + ', ' + t.envelopes + ' envelopes, counted ' + t.countedOn);
+      return act.tithes(me);
+    };
+    function lateTithes() { counts().filter(function (t) { return t.report === 'no'; }).forEach(function (t) { var res = putTithes(t, null); store.update('Tithes', t.id, { report: res.ok ? 'yes' : 'no', reportNote: clean(res.message, 250) }); }); }
+    act.retryTithes = function (me) { need(me, 'finance'); lateTithes(); return act.tithes(me); };
+    function tithesOf(month) {
+      var from = store.setting('tithesFrom'); if (!from || addDays(addMonths(month, 1) + '-01', -1) < from) return null; var all = counts(), slim = function (t) { return { sunday: t.sunday, center: t.center, amount: t.amount, envelopes: t.envelopes, countedOn: t.countedOn, none: t.none }; };
+      return { sundays: sundays(month).filter(function (d) { return d >= from; }).map(function (d) { return { sunday: d, future: d > store.today(), counts: all.filter(function (t) { return t.sunday === d; }).map(slim) }; }), late: all.filter(function (t) { return !t.none && t.countedOn.slice(0, 7) === month && t.sunday.slice(0, 7) < month; }).map(slim) };
+    }
+
     /* Monthly money report, read from the financial reports in Drive */
     function needReport(me) { if (me.roles.indexOf('finance') < 0 && me.roles.indexOf('reports') < 0) fail('Your account is not allowed to see this report.'); }
     function forgetMonth(m) { if (store.list('Months').some(function (x) { return x.id === m; })) store.remove('Months', m); }
@@ -528,7 +581,7 @@ var IkthusCore = (function () {
       var fin = me.roles.indexOf('finance') >= 0, rep = readMonth(month, force), lines = billLines(month);
       if (!fin) { rep = Object.assign({}, rep); delete rep.url; }
       var waiting = store.list('Requests').filter(function (r) { return ['pending', 'approved', 'voucher'].indexOf(r.status) >= 0 && !allocations(r).length; });
-      return { month: month, report: rep, bills: lines, billsFrom: store.setting('billsFrom') || '', sundays: sundays(month).length,
+      return { month: month, tithes: tithesOf(month), report: rep, bills: lines, billsFrom: store.setting('billsFrom') || '', sundays: sundays(month).length,
         waiting: { count: waiting.length, total: waiting.reduce(function (a, r) { return a + Number(r.amount); }, 0), list: fin ? waiting.map(function (r) { return { id: r.id, payee: r.payee, description: r.description, amount: Number(r.amount), status: r.status }; }) : [] },
         year: store.list('Months').filter(function (x) { return x.id.slice(0, 4) === month.slice(0, 4); }).map(function (x) { var d = JSON.parse(x.data); return { month: x.id, money_in: d.money_in, money_out: d.money_out, general: d.general, remaining: d.remaining }; }).sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
         editable: fin, billList: fin ? store.list('Bills') : [] };
@@ -625,9 +678,9 @@ var IkthusCore = (function () {
       return act.settings(me);
     };
 
-    var READS = ['load', 'history', 'file', 'formRows', 'settings', 'money'];
+    var READS = ['load', 'history', 'file', 'formRows', 'settings', 'money', 'tithes'];
     return {
-      daily: function () { return store.lock(daily); }, fromForm: function () { return store.lock(fromForm); },
+      daily: function () { return store.lock(daily); }, fromForm: function () { return store.lock(fromForm); }, lateTithes: function () { return store.lock(lateTithes); },
       handle: function (action, payload, token) {
         payload = payload || {};
         if (Object.prototype.hasOwnProperty.call(pub, action)) return store.lock(function () { return pub[action](payload); });

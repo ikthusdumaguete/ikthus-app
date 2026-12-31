@@ -11,6 +11,7 @@ var TABLES = {
   BillMonths: ['id', 'due', 'paid', 'note'],
   Months: ['id', 'readAt', 'data'],
   Messages: ['id', 'requestId', 'at', 'who', 'email', 'team', 'text'],
+  Tithes: ['id', 'sunday', 'center', 'amount', 'envelopes', 'countedOn', 'countedBy', 'savedBy', 'savedAt', 'report', 'reportNote'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -44,6 +45,7 @@ function setup() {
     if (!store.list('Bills').length) (PRIVATE_SETUP.bills || []).forEach(function (b) { store.insert('Bills', Object.assign({ id: store.uid(), active: 'yes' }, b)); });
   }
   if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'everyMorning'; })) ScriptApp.newTrigger('everyMorning').timeBased().everyDays(1).atHour(5).create();
+  if (!store.setting('tithesFrom')) store.setSetting('tithesFrom', '2026-12-20'); // the first Sunday not yet counted when the app started
   if (!store.setting('formSince')) store.setSetting('formSince', '2026-12-22');
   var form = (String(store.setting('requestsSheet')).match(/[-\w]{30,}/) || [])[0];
   if (form && !ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'formSent'; })) ScriptApp.newTrigger('formSent').forSpreadsheet(form).onFormSubmit().create();
@@ -52,7 +54,12 @@ function setup() {
 }
 
 /* Google runs this each morning to add the weekly payments that are due. */
-function everyMorning() { IkthusCore.create(googleStore()).daily(); formSent(); }
+function everyMorning() {
+  IkthusCore.create(googleStore()).daily(); formSent();
+  var today = Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM'), year = Number(today.slice(0, 4));
+  try { if (year >= 2027) prepareYear(year); if (today.slice(5) === '12') prepareYear(year + 1); carryOver(today.slice(5) === '12' ? year + 1 : year); } catch (e) { console.error(e.stack || e); }
+  IkthusCore.create(googleStore()).lateTithes();
+}
 
 /* Google runs this each time someone sends the old request form. The morning run catches anything missed. */
 function formSent() { try { IkthusCore.create(googleStore()).fromForm(); } catch (e) { console.error(e.stack || e); } }
@@ -81,6 +88,7 @@ function googleStore() {
   var props = PropertiesService.getScriptProperties(), cache = CacheService.getScriptCache(), ss = SpreadsheetApp.openById(props.getProperty('DB')), memo = {};
   function sheet(t) { return ss.getSheetByName(t); }
   function rowOf(t, id) { for (var i = 0, l = store.list(t); i < l.length; i++) if (l[i].id === id) return i + 2; throw new Error('No row ' + id + ' in ' + t); }
+  function follow(date) { if (date.slice(5, 7) === '12') try { carryOver(Number(date.slice(0, 4)) + 1); } catch (x) { console.error(x); } }
   function text(v) { return v == null ? '' : String(v); }
   function stamp(f) { return Utilities.formatDate(new Date(), TIME_ZONE, f); }
 
@@ -141,7 +149,8 @@ function googleStore() {
     },
     readFile: function (id) { var b = DriveApp.getFileById(id).getBlob(); return { name: b.getName(), mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) }; },
 
-    writeReport: writeReport, readReport: readReport,
+    writeReport: function (e) { var r = writeReport(e); follow(e.date); return r; }, readReport: readReport,
+    writeTithes: function (e, before) { var r = writeTithes(e, before); follow((e || before).countedOn); return r; },
     formRows: function () {
       var sh = formSheet(store); if (!sh) { var e = new Error('Add the link of the cash disbursement sheet in Settings first.'); e.friendly = true; throw e; }
       var c = formColumns(sh), n = sh.getLastRow() - 1, out = []; if (n < 1) return [];
@@ -188,10 +197,8 @@ function formColumns(sh) {
 
 /* Fills the next blank Step 3 row of "<Month> <Year> Financial Report". It never adds rows, because the fund boxes sit beside them. */
 function writeReport(e) {
-  var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  var name = months[Number(e.date.slice(5, 7)) - 1] + ' ' + e.date.slice(0, 4) + ' Financial Report', file = newestSheetNamed(name);
-  if (!file) return { ok: false, message: 'There is no file named "' + name + '" in Drive yet.' };
-  var ss = SpreadsheetApp.openById(file.getId()), spots = ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }).map(stepThree).filter(Boolean), i;
+  var book = reportFor(e.date.slice(0, 7)), name = book.name; if (!book.ss) return { ok: false, message: book.message };
+  var ss = book.ss, spots = book.sheets.map(stepThree).filter(Boolean), i;
   if (!spots.length) return { ok: false, message: 'Step 3 was not found in ' + name + '.' };
   for (i = 0; i < spots.length; i++) if (spots[i].cvs.indexOf(String(e.cv)) >= 0) return { ok: true, message: 'Already in ' + name };
   var open = spots.filter(function (s) { return s.free; }).pop();
@@ -212,21 +219,131 @@ function writeReport(e) {
   }
   return { ok: true, message: name + ', ' + sh.getName() + ', row ' + row };
 }
+/* Finds a month's report: its tab in "<Year> Financial Report", or its own file for 2026 and earlier. */
+var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function shown(ss) { return ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }); }
+function reportFor(month) {
+  var word = MONTH_NAMES[Number(month.slice(5)) - 1], year = month.slice(0, 4), file = newestSheetNamed(year + ' Financial Report'), ss = file && SpreadsheetApp.openById(file.getId()), tab = ss && ss.getSheetByName(word + ' ' + year);
+  if (tab) return { ss: ss, sheets: [tab], name: year + ' Financial Report, ' + word, url: file.getUrl() + '#gid=' + tab.getSheetId() };
+  var name = word + ' ' + year + ' Financial Report'; file = newestSheetNamed(name); ss = file && SpreadsheetApp.openById(file.getId());
+  if (!file) { // one 2026 file was named without its year
+    file = newestSheetNamed(word + ' Financial Report'); ss = file && SpreadsheetApp.openById(file.getId());
+    if (ss && !shown(ss).some(function (s) { return s.getRange(1, 1, 60, 2).getValues().some(function (r) { return r.some(function (v) { return isDate(v) && Utilities.formatDate(v, ss.getSpreadsheetTimeZone(), 'yyyy-MM') === month; }); }); })) file = null;
+  }
+  return file ? { ss: ss, sheets: shown(ss), name: name, url: file.getUrl() } : { name: name, message: 'There is no report for ' + word + ' ' + year + ' in Drive yet.' };
+}
+
+/* Tithes go into Step 2, in the month they were counted. The description names the Sunday, as in the 2026 reports. */
+function titheText(e) { return 'T&O Weekly Cash count (' + e.center + ')  -  ' + IkthusCore.md(e.sunday); }
+function stepTwo(sh) {
+  var rows = Math.min(sh.getLastRow(), 60), v = rows ? sh.getRange(1, 1, rows, 8).getValues() : [], i, head = -1, c = {};
+  for (i = 0; i < v.length && head < 0; i++) { var h = v[i].map(function (x) { return String(x).trim().toUpperCase().replace(/\s+/g, ' '); }); if (h.indexOf('NO OF ENVELOPES') >= 0 && h.indexOf('ACCOUNT') >= 0) { head = i; c = { date: h.indexOf('DATE') + 1, account: h.indexOf('ACCOUNT') + 1, description: h.indexOf('ACCOUNT') + 2, envelopes: h.indexOf('NO OF ENVELOPES') + 1, amount: h.indexOf('AMOUNT') + 1, fund: h.indexOf('DESIGNATED FUNDS') + 1 }; } }
+  if (head < 0) return null;
+  var f = sh.getRange(1, c.amount, rows, 1).getFormulas(), end = -1; for (i = head + 1; i < rows; i++) if (/^=\s*SUM/i.test(f[i][0])) { end = i; break; }
+  if (end < 0) return null;
+  var last = head, at = {}; for (i = head + 1; i < end; i++) { if (['date', 'account', 'description', 'envelopes', 'amount'].some(function (k) { return String(v[i][c[k] - 1]).trim() !== ''; })) last = i; at[plain(v[i][c.description - 1])] = { row: i + 1, amount: Number(v[i][c.amount - 1]) }; }
+  return { sheet: sh, cols: c, at: at, free: last + 1 < end ? last + 2 : 0 };
+}
+function plain(s) { return String(s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+/* Writes, corrects or removes one count. "before" is what the app wrote earlier, if anything. */
+function writeTithes(e, before) {
+  if (before && (!e || before.countedOn.slice(0, 7) !== e.countedOn.slice(0, 7))) { var gone = clearTithes(before); if (!gone.ok) return gone; before = null; if (!e) return gone; }
+  var book = reportFor(e.countedOn.slice(0, 7)); if (!book.ss) return { ok: false, message: book.message };
+  var spot = book.sheets.map(stepTwo).filter(Boolean).pop(); if (!spot) return { ok: false, message: 'Step 2 was not found in ' + book.name + '.' };
+  var sh = spot.sheet, c = spot.cols, text = titheText(e), old = spot.at[plain(text)], row = old ? old.row : spot.free;
+  if (old && !before && old.amount && Math.abs(old.amount - e.amount) > 0.004) return { ok: false, message: book.name + ' already has ' + text + ' typed with a different amount (' + old.amount + '). Please correct one of them.' };
+  if (!row) return { ok: false, message: 'Step 2 of ' + book.name + ' is full.' };
+  try {
+    sh.getRange(row, c.date).setValue(Utilities.parseDate(e.countedOn, book.ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd'));
+    sh.getRange(row, c.account).setValue(allowed(sh.getRange(row, c.account), 'Tithes and Offering'));
+    if (!old) sh.getRange(row, c.description).setValue(text);
+    sh.getRange(row, c.envelopes).setValue(e.envelopes); sh.getRange(row, c.amount).setValue(e.amount);
+    sh.getRange(row, c.fund).setValue(allowed(sh.getRange(row, c.fund), 'General Fund'));
+    SpreadsheetApp.flush();
+  } catch (err) {
+    if (!old) ['date', 'account', 'description', 'envelopes', 'amount', 'fund'].forEach(function (k) { try { sh.getRange(row, c[k]).clearContent(); } catch (x) {} });
+    console.error(err); return { ok: false, message: book.name + ' did not accept the count: ' + err.message };
+  }
+  return { ok: true, message: book.name + ', row ' + row };
+}
+function clearTithes(e) {
+  var book = reportFor(e.countedOn.slice(0, 7)); if (!book.ss) return { ok: true, message: '' };
+  book.sheets.map(stepTwo).filter(Boolean).forEach(function (s) { var old = s.at[plain(titheText(e))]; if (old) ['date', 'account', 'description', 'envelopes', 'amount', 'fund'].forEach(function (k) { s.sheet.getRange(old.row, s.cols[k]).clearContent(); }); });
+  SpreadsheetApp.flush(); return { ok: true, message: '' };
+}
+
+/* One file a year, with a tab for each month. Each month begins with what the month before it ended with. */
+var ENDS = [['J4', 'J7'], ['M4', 'M7'], ['J12', 'J15'], ['M12', 'M15'], ['J19', 'J22'], ['M19', 'M22'], ['J27', 'J30'], ['M27', 'M30'], ['J35', 'J38'], ['M35', 'M38'], ['J43', 'J46'], ['M43', 'M46']];
+var FUND_COUNTS = ['P20:P31', 'T20:T31', 'X20:X31', 'P36:P44', 'T36:T44', 'X36:X44', 'P52:P54', 'T52:T54', 'X52:X54', 'P62:P73', 'T62:T73']; // quantity of each bill, fund by fund
+var SUNDAY_COUNTS = ['P5:P16', 'T5:T16', 'X5:X16', 'AB5:AB16', 'AF5:AF16', 'AB20:AB31', 'AF20:AF31', 'AB37:AB48', 'AF37:AF48', 'AB54:AB65', 'AF54:AF65'];
+var SUNDAY_TITLES = [['O3', 'S3'], ['AA3', 'AE3'], ['AA18', 'AE18'], ['AA35', 'AE35'], ['AA52', 'AE52']];
+function prepareYear(year) {
+  var name = year + ' Financial Report', ready = newestSheetNamed(name), ss, first, i;
+  if (ready) return ready;
+  first = newestSheetNamed('January ' + year + ' Financial Report');
+  if (first) { ss = SpreadsheetApp.openById(first.getId()); buildMonths(ss, year); ss.rename(name); return first; }
+  var past = newestSheetNamed((year - 1) + ' Financial Report'); if (!past) return null;
+  // Next year is a copy of this year's file, emptied. It gets its real name only once it is complete.
+  var copy = past.makeCopy('(being prepared) ' + name); ss = SpreadsheetApp.openById(copy.getId());
+  for (i = 0; i < 12; i++) { var sh = ss.getSheetByName(MONTH_NAMES[i] + ' ' + (year - 1)); sh.setName(MONTH_NAMES[i] + ' ' + year); emptyMonth(sh, year + '-' + ('0' + (i + 1)).slice(-2)); }
+  var jan = ss.getSheetByName('January ' + year), dec = SpreadsheetApp.openById(past.getId()).getSheetByName('December ' + (year - 1));
+  FUND_COUNTS.forEach(function (r) { jan.getRange(r).setValues(dec.getRange(r).getValues()); });
+  SpreadsheetApp.flush(); ss.rename(name); carryOver(year); return copy;
+}
+function buildMonths(ss, year) {
+  var jan = ss.getSheetByName('January ' + year), i, m, sh, before; if (!jan) throw new Error('No January tab');
+  moreRows(jan); sundayTitles(jan, year + '-01');
+  for (i = 1; i < 12; i++) {
+    m = MONTH_NAMES[i] + ' ' + year; if (ss.getSheetByName(m)) continue;
+    before = "'" + MONTH_NAMES[i - 1] + ' ' + year + "'!"; sh = jan.copyTo(ss); emptyMonth(sh, year + '-' + ('0' + (i + 1)).slice(-2));
+    ENDS.forEach(function (e) { sh.getRange(e[0]).setFormula('=' + before + e[1]); });
+    // Fund cash counts repeat last month's until someone counts again and types over them.
+    FUND_COUNTS.forEach(function (r) { var g = sh.getRange(r), row = g.getRow(), col = r.replace(/\d.*/, ''), f = []; for (var k = 0; k < g.getNumRows(); k++) f.push(['=N(' + before + col + (row + k) + ')']); g.setFormulas(f); });
+    sh.setName(m); SpreadsheetApp.flush();
+  }
+}
+function emptyMonth(sh, month) {
+  sh.getRange('A4:G27').clearContent(); sh.getRange('A32:G73').clearContent(); SUNDAY_COUNTS.forEach(function (r) { sh.getRange(r).clearContent(); }); sundayTitles(sh, month);
+}
+function sundayTitles(sh, month) {
+  var days = IkthusCore.sundays(month);
+  SUNDAY_TITLES.forEach(function (p, i) { ['South', 'North'].forEach(function (c, k) { sh.getRange(p[k]).setValue('T&O Weekly Cash count (' + c + ')' + (days[i] ? ' ' + IkthusCore.md(days[i]) : ' (extra)')); }); });
+  sh.getRange('C1').setValue(month.slice(5) + '/' + days.map(function (d) { return d.slice(8); }).join(', ') + '/' + month.slice(0, 4)); sh.getRange('A2').setValue('Cash Inflow'); sh.getRange('D3').setValue('Description');
+}
+/* Five Sundays at two centers, late counts, online tithes and returns do not fit in 14 rows, so Step 2 gets 24 and Step 3 gets 42. */
+function moreRows(sh) {
+  if (!/^=\s*SUM/i.test(sh.getRange('F18').getFormula())) return; // already done
+  if (sh.getRange('A59:G76').getDisplayValues().concat(sh.getRange('A17:F17').getDisplayValues(), sh.getRange('A57:F57').getDisplayValues()).some(function (r) { return r.join('').trim(); })) throw new Error('January has entries where the new rows go');
+  sh.getRange('A18:G58').moveTo(sh.getRange('A28')); sh.getRange('A17:G17').copyTo(sh.getRange('A18:G27'));
+  sh.getRange('A68:G68').moveTo(sh.getRange('A74')); sh.getRange('A67:G67').copyTo(sh.getRange('A68:G73')); SpreadsheetApp.flush();
+  sh.getRange('F28').setFormula('=SUM(F4:F27)'); sh.getRange('F74').setFormula('=SUM(F32:F73)');
+  var f = sh.getRange('I3:M50').getFormulas(); f.forEach(function (r, i) { r.forEach(function (x, j) {
+    var y = x.replace(/\$([FG])\$4:\$\1\$\d+/g, '$$$1$$4:$$$1$$27').replace(/\$([FG])\$(?:22|32):\$\1\$\d+/g, '$$$1$$32:$$$1$$73'); if (x && y !== x) sh.getRange(3 + i, 9 + j).setFormula(y); }); });
+  sh.getRange('J48').setFormula('=J46-J47'); sh.getRange('M48').setFormula('=M46-M47');
+}
+/* January begins with December's ending balances. It keeps following December until someone types another amount in January. */
+function carryOver(year) {
+  var to = reportFor(year + '-01'), from = reportFor((year - 1) + '-12'); if (!to.ss || !from.ss || to.sheets.length !== 1) return;
+  var jan = to.sheets[0], dec = from.sheets[from.sheets.length - 1], st = googleStore(), key = 'carried' + year, was = JSON.parse(st.setting(key) || '{}'), now = {}, fresh = !st.setting(key);
+  if (!/^ending/i.test(String(dec.getRange('I7').getValue()).trim())) return;
+  ENDS.forEach(function (e) {
+    var cell = jan.getRange(e[0]), have = Math.round(Number(cell.getValue()) * 100) / 100, end = Math.round(Number(dec.getRange(e[1]).getValue()) * 100) / 100;
+    if (fresh && have && have !== end) { now[e[0]] = 'typed'; return; }
+    if (!fresh && was[e[0]] !== have) { now[e[0]] = 'typed'; return; }
+    if (have !== end || cell.getFormula()) cell.setValue(end); now[e[0]] = end;
+  });
+  if (JSON.stringify(now) !== JSON.stringify(was)) st.setSetting(key, JSON.stringify(now));
+}
+
 /* Reads one month's report: money in and out without transfers and bank movements, and what each fund has left. */
 function readReport(month) {
-  var names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'], word = names[Number(month.slice(5)) - 1], year = month.slice(0, 4);
-  var name = word + ' ' + year + ' Financial Report', file = newestSheetNamed(name), ss = file && SpreadsheetApp.openById(file.getId());
-  if (!file) { // one file was named without its year
-    file = newestSheetNamed(word + ' Financial Report'); ss = file && SpreadsheetApp.openById(file.getId());
-    if (ss && !ss.getSheets().some(function (s) { return !s.isSheetHidden() && s.getRange(1, 1, 60, 2).getValues().some(function (r) { return r.some(function (v) { return isDate(v) && Utilities.formatDate(v, ss.getSpreadsheetTimeZone(), 'yyyy-MM') === month; }); }); })) file = null;
-  }
-  if (!file) return { ok: false, message: 'There is no file named "' + name + '" in Drive yet.' };
-  var tabs = ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }).map(readTab).filter(Boolean);
+  var book = reportFor(month), name = book.name; if (!book.ss) return { ok: false, message: book.message };
+  var tabs = book.sheets.map(readTab).filter(Boolean);
   if (!tabs.length) return { ok: false, message: 'The tables in ' + name + ' could not be read.' };
   var add = function (key) { var by = {}; tabs.forEach(function (t) { t[key].forEach(function (x) { by[x[0]] = (by[x[0]] || 0) + x[1]; }); }); return Object.keys(by).map(function (k) { return { name: k, amount: Math.round(by[k] * 100) / 100 }; }).sort(function (a, b) { return b.amount - a.amount; }); };
   var inBy = add('income'), outBy = add('spent'), funds = tabs[tabs.length - 1].funds, sum = function (l, k) { return Math.round(l.reduce(function (a, x) { return a + x[k]; }, 0) * 100) / 100; };
   var gen = funds.filter(function (f) { return /^general fund/i.test(f.name); })[0];
-  return { ok: true, name: file.getName(), url: file.getUrl(), money_in: sum(inBy, 'amount'), money_out: sum(outBy, 'amount'), inBy: inBy, outBy: outBy, funds: funds, general: gen ? gen.end : null, remaining: sum(funds, 'end') };
+  return { ok: true, name: name, url: book.url, money_in: sum(inBy, 'amount'), money_out: sum(outBy, 'amount'), inBy: inBy, outBy: outBy, funds: funds, general: gen ? gen.end : null, remaining: sum(funds, 'end') };
 }
 function readTab(sh) {
   var rows = Math.min(sh.getLastRow(), 75), wide = Math.min(sh.getLastColumn(), 16); if (rows < 10 || wide < 6) return null;

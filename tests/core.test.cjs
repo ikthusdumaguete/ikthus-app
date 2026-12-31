@@ -155,3 +155,15 @@ test('old form receipts can be read for printing, but only the ones on that requ
   const { s, go, ask } = world(), r = ask(), id = 'A'.repeat(30); s.update('Requests', r.id, { formReceipts: 'https://drive.google.com/open?id=' + id + ', https://evil.example/open?id=' + 'B'.repeat(30) });
   s.readFile = x => ({ id: x }); A.equal(go('f', 'file', { id: r.id, fileId: id }).id, id); A.throws(() => go('f', 'file', { id: r.id, fileId: 'B'.repeat(30) }), /not found/);
 });
+test('tithes are kept per Sunday and center, and reported in the month they were counted', () => {
+  const { s, go } = world(), row = (sunday, center, amount, envelopes) => ({ sunday, center, amount, envelopes }), save = (on, ...rows) => go('f', 'saveTithes', { countedOn: on, countedBy: 'A', rows }); s.setSetting('tithesFrom', '2026-12-20');
+  s.day = '2027-01-10'; let d = go('f', 'tithes'); A.deepEqual(d.missing.map(m => m.sunday), ['2026-12-20', '2026-12-27', '2027-01-03', '2027-01-10']);
+  d = save('2027-01-10', row('2026-12-27', 'South', '20,000.50', '40'), row('2026-12-27', 'North', 9000, 12), row('2027-01-10', 'South', 1000, 3)); A.equal(d.list.length, 3); A.equal(s.income.length, 3); A.deepEqual(d.missing.map(m => m.centers.length), [2, 2, 1]);
+  A.throws(() => save('2027-01-09', row('2027-01-10', 'North', 1, 1)), /before that Sunday/); A.throws(() => save('2027-01-11', row('2027-01-10', 'North', 1, 1)), /future/); A.throws(() => save('2027-01-10', row('2027-01-09', 'North', 1, 1)), /Sunday/); A.throws(() => save('2027-01-10', row('2027-01-03', 'North', 5, '')), /Jan 3, North: enter the number/); A.throws(() => save('2027-01-10', row('2027-01-03', 'North', '', 4)), /Jan 3, North: Enter an amount/); A.equal(s.income.length, 3);
+  for (const w of ['r', 'a', 'm']) A.throws(() => go(w, 'saveTithes', { countedOn: '2027-01-10', rows: [row('2027-01-03', 'North', 1, 1)] }), /not allowed/);
+  save('2027-01-10', row('2026-12-27', 'South', 21000, 41)); A.equal(s.income.length, 3); A.equal(s.income.find(x => x.sunday === '2026-12-27' && x.center === 'South').amount, 21000);
+  const dec = go('f', 'money', { month: '2026-12' }).tithes, jan = go('f', 'money', { month: '2027-01' }).tithes; A.equal(dec.sundays.length, 2); A.equal(dec.sundays[1].counts.length, 2); A.equal(jan.late.length, 2); A.equal(jan.sundays[2].future, true); A.equal(go('f', 'money', { month: '2026-11' }).tithes, null);
+  d = go('f', 'saveTithes', { countedOn: '2027-01-10', rows: [{ sunday: '2026-12-20', center: 'South', none: true }, { sunday: '2026-12-20', center: 'North', none: true }] }); A.equal(s.income.length, 3); A.equal(d.missing[0].sunday, '2027-01-03');
+  s.reportFull = true; d = save('2027-01-10', row('2027-01-03', 'South', 5, 1)); A.equal(d.list.find(t => t.id === '2027-01-03|South').report, 'no'); s.reportFull = false; go('f', 'retryTithes'); A.equal(s.income.length, 4);
+  d = go('f', 'removeTithes', { id: '2027-01-03|South' }); A.equal(s.income.length, 3); A.equal(d.missing[0].sunday, '2027-01-03'); A.equal(go('f', 'load').tithesDue, 2); A.equal(go('r', 'load').tithesDue, 0);
+});

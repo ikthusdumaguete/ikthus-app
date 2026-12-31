@@ -45,6 +45,12 @@ The approver, or Finance, can press **Ask a question** on any open request. The 
 
 People with the Finance role, and anyone added under **Who can see this** on the report (also in Settings), can open **Report**. It reads each month's financial report in Drive for money in, money out and what every fund has left, without counting transfers and bank movements. It also lists the monthly bills, what was released toward each, and what is still to pay. A request counts toward a bill when its description has the bill's words; Finance can change this on the request.
 
+## Sunday tithes and the yearly report file
+
+From 2027 there is one Google Sheet a year, "<Year> Financial Report", with a tab for each month. Each month begins with the ending balances of the month before. The next year's file is made by itself in December, and January keeps following December's ending balances until someone types another amount there.
+
+Finance enters the total and the envelopes of each Sunday under **Tithes**, for South and North. Several Sundays can be counted together. The count goes into Step 2 of the month in which it was counted, and the description says which Sunday it is from, so a finished month never changes. The Report screen also shows the tithes by Sunday.
+
 ## Protecting a shared email
 
 An account can add a passcode in Settings. Signing in then needs the emailed code and the passcode, and the sign-in lasts one day. If it is forgotten, run `resetPasscode` in the Google script. Anyone who can open the Google account itself can still open the database and reports in Drive, so keep that password private too.

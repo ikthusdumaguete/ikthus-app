@@ -3,7 +3,7 @@ var IkthusDemo = (function () {
   'use strict';
   function makeStore(opts) {
     opts = opts || {};
-    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [], Bills: [], BillMonths: [], Months: [], Messages: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
+    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [], Bills: [], BillMonths: [], Months: [], Messages: [], Tithes: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
     var today = opts.today || new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
     var store = {
       mails: mails, report: report, marks: marks, tables: t, reportFull: false,
@@ -20,6 +20,7 @@ var IkthusDemo = (function () {
       saveFile: function (f) { var id = 'f' + (++n); files[id] = f; return { id: id, name: f.name }; }, readFile: function (id) { return files[id]; },
       writeReport: function (e) { if (store.reportFull) return { ok: false, message: 'Step 3 of the report is full.' }; report.push(e); return { ok: true, message: 'Demo report' }; },
       markSource: function (r, s) { if (r.source) marks.push([r.source, s, r.cvNo]); },
+      writeTithes: function (e, before) { if (store.reportFull) return { ok: false, message: 'Step 2 is full.' }; if (before) store.income = store.income.filter(function (x) { return x.sunday !== before.sunday || x.center !== before.center; }); if (e) store.income.push(e); return { ok: true, message: 'Demo report' }; }, income: [],
       readReport: function (m) {
         if (store.noReport) return { ok: false, message: 'There is no report for this month yet.' };
         var out = report.filter(function (e) { return e.date.slice(0, 7) === m; }).reduce(function (a, e) { return a + e.amount; }, 0), k = Number(m.slice(5)), inn = 90000 + k * 7300, old = 60000 + k * 5100;
@@ -34,6 +35,7 @@ var IkthusDemo = (function () {
       ['requester@demo', 'Sample Requester', ''], ['approver@demo', 'Governance Approver', 'approver'], ['finance@demo', 'Finance Officer', 'finance'], ['admin@demo', 'App Admin', 'admin']];
     ppl.forEach(function (p, i) { s.insert('People', { id: 'p' + i, email: p[0], name: p[1], roles: p[2] }); s.insert('Sessions', { id: s.hash(p[0]), email: p[0], expires: '9e15' }); });
     [['Gasoline allowance', '2000', 'week', 'gasoline'], ['Housing allowance', '9000', 'month', 'housing'], ['Marketplace rental', '40000', 'month', 'marketplace rental'], ['Cinema rental', '11000', 'sunday', 'cinema'], ['Storage rental', '2500', 'month', 'storage']].forEach(function (b, i) { s.insert('Bills', { id: 'bill' + i, name: b[0], amount: b[1], per: b[2], words: b[3], active: 'yes' }); });
+    var sun = new Date(s.today() + 'T00:00:00Z'); sun.setUTCDate(sun.getUTCDate() - sun.getUTCDay()); var wk = function (n) { var x = new Date(sun); x.setUTCDate(x.getUTCDate() - 7 * n); return x.toISOString().slice(0, 10); }; s.setSetting('tithesFrom', wk(4));
     s.setSetting('billsFrom', s.today().slice(0, 7)); s.setSetting('preparedBy', 'FINANCE OFFICER'); s.setSetting('nextCv', '327');
     s.form = [{ source: 'CURRENT!183', sent: '2026-01-01', name: 'Sample Member', email: 'member@demo', ministry: 'iSwaat', accountType: 'Worship Services', description: 'Refreshments', type: 'Cash Advance', center: 'Ikthus North (Citymall)', amount: '999', activityDate: s.today(), receipts: '' }];
     var add = function (side, area, unit, kind, type, center, payee, d, a) {
@@ -55,6 +57,8 @@ var IkthusDemo = (function () {
     [a, b, c, d, e].forEach(function (id) { core.handle('decide', { id: id, approve: true }, 'approver@demo'); });
     core.handle('makeVouchers', { ids: [a, b] }, 'finance@demo'); core.handle('release', { ids: [a] }, 'finance@demo');
     core.handle('message', { id: s.tables.Requests[s.tables.Requests.length - 1].id, text: 'Which room are these cables for, and how many do we need?' }, 'approver@demo');
+    core.handle('saveTithes', { countedOn: wk(3), countedBy: 'Sample counters', rows: [{ sunday: wk(4), center: 'South', amount: 21400, envelopes: 52 }, { sunday: wk(4), center: 'North', amount: 9850.5, envelopes: 19 }, { sunday: wk(3), center: 'South', amount: 18250, envelopes: 47 }, { sunday: wk(3), center: 'North', amount: 12300, envelopes: 22 }] }, 'finance@demo');
+    core.handle('saveTithes', { countedOn: wk(2), countedBy: 'Sample counters', rows: [{ sunday: wk(2), center: 'South', amount: 16700.25, envelopes: 41 }] }, 'finance@demo');
     core.daily();
     return { store: s, call: function (action, payload, token) { return core.handle(action, payload, token); } };
   }

@@ -6,7 +6,7 @@ function google(extra) {
     constructor(name, ss) { this.name = name; this.ss = ss; this.d = []; this.fx = {}; this.rules = {}; this.hidden = false; this.touched = []; }
     cell(r, c) { return (this.d[r - 1] || [])[c - 1] ?? ''; }
     set(r, c, v) { while (this.d.length < r) this.d.push([]); this.d[r - 1][c - 1] = v; }
-    getName() { return this.name; } getParent() { return this.ss; } isSheetHidden() { return this.hidden; } setFrozenRows() {} insertRowsAfter() {} getMaxRows() { return 1000; }
+    getName() { return this.name; } getParent() { return this.ss; } isSheetHidden() { return this.hidden; } getSheetId() { return 7; } setName(x) { this.name = x; } setFrozenRows() {} insertRowsAfter() {} getMaxRows() { return 1000; }
     getLastRow() { let i = this.d.length; while (i && !this.d[i - 1].some(x => x !== '' && x != null)) i--; return i; } getLastColumn() { return Math.max(0, ...this.d.map(r => r.length)); }
     deleteRow(r) { this.d.splice(r - 1, 1); }
     getRange(r, c, h = 1, w = 1) {
@@ -48,7 +48,7 @@ test('the whole process works through the Google backend', () => {
 });
 test('a full, missing or refusing report is explained and left untouched', () => {
   const w = google(); w.g.setup(); const e = { date: w.g.Utilities.formatDate(new Date()), cv: 400, account: 'Meetings', description: 'x', amount: 1, fund: 'General Fund' };
-  A.match(w.g.writeReport(e).message, /no file named/); const s = report(w, 1); A.match(w.g.writeReport(e).message, /full/); A.equal(s.touched.length, 0);
+  A.match(w.g.writeReport(e).message, /no report for/); const s = report(w, 1); A.match(w.g.writeReport(e).message, /full/); A.equal(s.touched.length, 0);
   const s2 = report(w, 3); A.match(w.g.writeReport({ ...e, account: 'Nope' }).message, /did not accept/); A.equal(s2.cell(23, 2), '');
 });
 test('open Google Form rows are found, and marked when released', () => {
@@ -68,5 +68,15 @@ test('a monthly report is read: in, out, funds, without transfers', () => {
   s.set(22, 3, 'Meetings'); s.set(22, 6, 300); put(23, ['', 301, 'Bank deposit', 'x', '', 900, 'General Fund']); put(24, ['', 302, 'Meetings', 'x', '', 50.25, 'General Fund']);
   [['I', 9, 'General Fund Weekly Monitoring', 700.25], ['L', 12, 'Reserves Weekly Monitoring', 100]].forEach(([, c, t, n]) => { s.set(3, c, t); s.set(4, c, 'Beginning Bal. '); s.set(5, c, 'Cash Inflow'); s.set(6, c, 'Cash Outflow'); s.set(7, c, 'Ending Balance'); s.set(7, c + 1, n); });
   const d = w.g.readReport(w.g.Utilities.formatDate(new Date()).slice(0, 7)); A.equal(d.ok, true, d.message); A.equal(d.money_in, 1020.5); A.equal(d.money_out, 350.25); A.equal(d.general, 700.25); A.equal(d.remaining, 800.25); A.deepEqual(Array.from(d.funds, f => f.name), ['General Fund', 'Reserves']);
-  const own = w.signIn('owner@x.co'), m = w.post('money', {}, own); A.ok(m.ok, m.error); A.equal(m.data.year.length, 1); w.post('money', {}, own); A.match(w.g.readReport('2031-02').message, /no file/);
+  const own = w.signIn('owner@x.co'), m = w.post('money', {}, own); A.ok(m.ok, m.error); A.equal(m.data.year.length, 1); w.post('money', {}, own); A.match(w.g.readReport('2031-02').message, /no report for/);
+});
+test('counts are written in Step 2 of the month tab, corrected and removed, and typed rows are respected', () => {
+  const w = google(); w.g.setup(); const b = new w.Book('2027 Financial Report'); b.sheets = []; const tab = n => { const s = b.insertSheet(n); ['', 'Date', 'Account', 'Description', 'No of\n envelopes', 'Amount', 'Designated Funds'].forEach((x, i) => s.set(3, i + 1, x)); s.set(8, 6, 0); s.fx['8,6'] = '=SUM(F4:F7)'; s.set(9, 1, 'x'); return s; }, jan = tab('January 2027'), feb = tab('February 2027');
+  const e = (sunday, center, amount, countedOn) => ({ sunday, center, amount, envelopes: 5, countedOn });
+  A.match(w.g.writeTithes(e('2026-12-27', 'South', 100, '2027-01-10')).message, /January, row 4/); A.equal(jan.cell(4, 4), 'T&O Weekly Cash count (South)  -  Dec 27'); A.equal(jan.cell(4, 5), 5); A.equal(jan.cell(4, 7), 'General Fund');
+  w.g.writeTithes(e('2027-01-10', 'North', 50, '2027-01-10')); A.equal(jan.cell(5, 6), 50);
+  A.ok(w.g.writeTithes(e('2026-12-27', 'South', 120, '2027-01-10'), e('2026-12-27', 'South', 100, '2027-01-10')).ok); A.equal(jan.cell(4, 6), 120); A.equal(jan.cell(6, 6), '');
+  A.ok(w.g.writeTithes(e('2026-12-27', 'South', 120, '2027-02-07'), e('2026-12-27', 'South', 120, '2027-01-10')).ok); A.equal(jan.cell(4, 6), ''); A.equal(feb.cell(4, 6), 120);
+  feb.set(5, 4, 'T&O Weekly Cash count (North) - Feb 7'); feb.set(5, 6, 900); A.match(w.g.writeTithes(e('2027-02-07', 'North', 800, '2027-02-07')).message, /different amount/); A.ok(w.g.writeTithes(e('2027-02-07', 'North', 900, '2027-02-07')).ok); A.equal(feb.cell(5, 5), 5);
+  [6, 7].forEach(r => feb.set(r, 6, 1)); A.match(w.g.writeTithes(e('2027-02-14', 'North', 1, '2027-02-14')).message, /full/); A.match(w.g.writeTithes(e('2027-03-07', 'North', 1, '2027-03-07')).message, /no report for March/);
 });
