@@ -13,7 +13,7 @@ function google(extra) {
       const s = this, each = f => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => f(r + i, c + j))), show = v => v instanceof Date ? v.toLocaleDateString('en-US') : String(v);
       const R = { setNumberFormat: () => R, setFontWeight: () => R, getValues: () => each((a, b) => s.cell(a, b)), getDisplayValues: () => each((a, b) => show(s.cell(a, b))), getFormulas: () => each((a, b) => s.fx[a + ',' + b] || ''),
         setValues: v => { A.equal(v.length, h); A.equal(v[0].length, w); v.forEach((row, i) => row.forEach((x, j) => s.set(r + i, c + j, x))); return R; },
-        setValue: v => { const rule = s.rules[c]; if (rule && !rule.includes(v)) throw new Error('violates the data validation rules'); s.set(r, c, v); s.touched.push([r, c]); return R; }, clearContent: () => s.set(r, c, ''),
+        setValue: v => { const rule = s.rules[c]; if (rule && !rule.includes(v)) throw new Error('violates the data validation rules'); s.set(r, c, v); s.touched.push([r, c]); return R; }, clearContent: () => each((a, b) => s.set(a, b, '')),
         getDataValidation: () => s.rules[c] ? { getCriteriaType: () => 'LIST', getCriteriaValues: () => [s.rules[c]] } : null };
       return R;
     }
@@ -23,7 +23,7 @@ function google(extra) {
     SpreadsheetApp: { create: x => new Book(x), openById: id => files[id], flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' } }, MailApp: { getRemainingDailyQuota: () => 90, sendEmail: m => mails.push(m) },
     DriveApp: { createFolder: () => ({ getId: () => 'folder' }), searchFiles: q => { const l = Object.values(files).filter(f => q.includes('"' + f.name + '"')); return { hasNext: () => l.length > 0, next: () => l.shift() }; } },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ t, setMimeType() { return this; } }) },
-    Utilities: { getUuid: () => crypto.randomUUID(), DigestAlgorithm: {}, computeDigest: (_, s) => crypto.createHash('sha256').update(s).digest(), base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), formatDate: (d, tz, f) => new Date(d.getTime() + 8 * 36e5).toISOString().slice(0, 10), parseDate: s => new Date(s + 'T00:00:00+08:00') } };
+    Utilities: { getUuid: () => crypto.randomUUID(), DigestAlgorithm: {}, computeDigest: (_, s) => crypto.createHash('sha256').update(s).digest(), base64Decode: s => Buffer.from(s, 'base64'), newBlob: (d, m, n) => ({ d, m, n }), base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), formatDate: (d, tz, f) => new Date(d.getTime() + 8 * 36e5).toISOString().slice(0, 10), parseDate: s => new Date(s + 'T00:00:00+08:00') } };
   const triggers = []; g.ScriptApp = { getProjectTriggers: () => triggers, newTrigger: n => { const t = { getHandlerFunction: () => n }, b = { timeBased: () => b, everyDays: () => b, atHour: () => b, forSpreadsheet: () => b, onFormSubmit: () => b, create: () => triggers.push(t) }; return b; } }; g.triggers = triggers; if (extra) g.PRIVATE_SETUP = extra;
   vm.createContext(g); vm.runInContext(fs.readFileSync(__dirname + '/../backend/Code.gs', 'utf8'), g);
   const post = (action, payload, token) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ action, payload, token }) } }).t);
@@ -79,4 +79,10 @@ test('counts are written in Step 2 of the month tab, corrected and removed, and 
   A.ok(w.g.writeTithes(e('2026-12-27', 'South', 120, '2027-02-07'), e('2026-12-27', 'South', 120, '2027-01-10')).ok); A.equal(jan.cell(4, 6), ''); A.equal(feb.cell(4, 6), 120);
   feb.set(5, 4, 'T&O Weekly Cash count (North) - Feb 7'); feb.set(5, 6, 900); A.match(w.g.writeTithes(e('2027-02-07', 'North', 800, '2027-02-07')).message, /different amount/); A.ok(w.g.writeTithes(e('2027-02-07', 'North', 900, '2027-02-07')).ok); A.equal(feb.cell(5, 5), 5);
   [6, 7].forEach(r => feb.set(r, 6, 1)); A.match(w.g.writeTithes(e('2027-02-14', 'North', 1, '2027-02-14')).message, /full/); A.match(w.g.writeTithes(e('2027-03-07', 'North', 1, '2027-03-07')).message, /no report for March/);
+});
+test('a deleted request leaves Step 3 without a gap, and later vouchers are renumbered', () => {
+  const w = google(); w.g.setup(); const s = report(w, 6), day = w.g.Utilities.formatDate(new Date()), put = (cv, d, a) => A.ok(w.g.writeReport({ date: day, cv, account: 'Meetings', description: d, amount: a, fund: 'General Fund' }).ok);
+  put('327', 'one', 10); put('328', '=two', 20); put('329', 'three', 30); A.ok(w.g.unwriteReport({ date: day, cv: '327', amount: 10 }).ok); A.equal(s.cell(23, 2), 328); A.equal(s.cell(23, 4).replace(/^'+/, ''), '=two'); A.equal(s.cell(24, 6), 30); A.equal(s.cell(25, 6), ''); A.equal(s.cell(22, 2), '300');
+  w.g.renumberReport(day, '328', '327'); w.g.renumberReport(day, '329', '328'); A.deepEqual([s.cell(23, 2), s.cell(24, 2)], [327, 328]); A.ok(w.g.unwriteReport({ date: day, cv: '999', amount: 1 }).ok); s.set(25, 2, 328); s.set(25, 6, 30); A.match(w.g.unwriteReport({ date: day, cv: '328', amount: 30 }).message, /more than once/);
+  w.g.googleStore().mail(['a@x.co'], 'Hello', ['x <b>'], 'REQ-2026-0001'); const m = w.mails.at(-1); A.ok(m.inlineImages.logo.d.length > 1000); A.match(m.htmlBody, /cid:logo/); A.match(m.htmlBody, /x &lt;b&gt;/); A.match(m.htmlBody, /#REQ-2026-0001/); require('fs').writeFileSync('/tmp/mail.json', JSON.stringify([m.htmlBody, w.mails.find(x => /code/.test(x.subject))?.htmlBody]));
 });

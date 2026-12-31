@@ -130,17 +130,19 @@ function googleStore() {
     setSetting: function (k, v) { if (store.list('Settings').some(function (x) { return x.id === k; })) store.update('Settings', k, { value: v }); else store.insert('Settings', { id: k, value: v }); },
     cacheGet: function (k) { return cache.get(k); }, cachePut: function (k, v, s) { cache.put(k, v, s); }, cacheRemove: function (k) { cache.remove(k); },
 
+    unwriteReport: function (e) { var r = unwriteReport(e); follow(e.date); return r; }, renumberReport: renumberReport,
+    trashFile: function (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { console.error(e); } },
     // A notice that cannot be sent never stops the work itself. Ten emails a day are kept back for sign-in codes.
     mail: function (to, subject, lines, id) {
       try {
         var link = APP_URL + (id ? '#' + id : '');
         if (MailApp.getRemainingDailyQuota() < 10 + to.length) return;
-        MailApp.sendEmail({ to: to.join(','), subject: subject, name: 'Ikthus App', body: lines.join('\n') + '\n\n' + link, htmlBody: letter(lines, '<a href="' + link + '" style="background:#067386;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block">Open the app</a>') });
+        sendLetter({ to: to.join(','), subject: subject, body: lines.join('\n') + '\n\n' + link, htmlBody: letter(subject, lines, '<a href="' + link + '" style="display:inline-block;background:#067386;color:#ffffff;font-weight:bold;padding:12px 22px;border-radius:8px;text-decoration:none">Open the app</a>', 'This was sent by the Ikthus app about a finance request. To reply, please open the app instead of answering this email.') });
       } catch (e) { console.error(e); }
     },
     sendCode: function (to, code) {
       if (MailApp.getRemainingDailyQuota() < 1) { var e = new Error('The app has reached its email limit for today. Please try again tomorrow.'); e.friendly = true; throw e; }
-      MailApp.sendEmail({ to: to, subject: code + ' is your Ikthus app code', name: 'Ikthus App', body: 'Your code is ' + code + '. It works for 10 minutes.', htmlBody: letter(['Enter this code to sign in. It works for 10 minutes.'], '<div style="font-size:30px;font-weight:700;letter-spacing:6px">' + code + '</div>') });
+      sendLetter({ to: to, subject: code + ' is your Ikthus app code', body: 'Your code is ' + code + '. It works for 10 minutes. If you did not ask for it, you can ignore this email.', htmlBody: letter('Your sign-in code', ['Enter this code in the app. It works for 10 minutes.'], '<div style="display:inline-block;background:#e2f4f6;color:#055a69;border-radius:10px;padding:14px 24px;font-size:32px;font-weight:bold;letter-spacing:8px">' + code + '</div>', 'If you did not ask for this code, you can ignore this email. Please do not share the code with anyone.') });
     },
 
     saveFile: function (f) {
@@ -169,8 +171,9 @@ function googleStore() {
       try {
         var sh = formSheet(store), c = formColumns(sh), key = r.source.split('|'), n = sh.getLastRow() - 1, times = sh.getRange(2, 1, n, 1).getValues(), mails = sh.getRange(2, c.email, n, 1).getDisplayValues();
         for (var i = 0; i < n; i++) if (isDate(times[i][0]) && String(times[i][0].getTime()) === key[0] && mails[i][0].toLowerCase() === key[1]) {
-          if (mark === 'LIQUIDATED') { if (c.liquidated) sh.getRange(i + 2, c.liquidated).setValue('YES'); }
-          else { sh.getRange(i + 2, c.status).setValue(mark); if (r.cvNo) sh.getRange(i + 2, c.cv).setValue(Number(r.cvNo)); }
+          if (r.cvGone) { sh.getRange(i + 2, c.cv).clearContent(); if (!mark) sh.getRange(i + 2, c.status).clearContent(); if (c.liquidated) sh.getRange(i + 2, c.liquidated).clearContent(); }
+          if (mark === 'LIQUIDATED') { if (r.cvNo) sh.getRange(i + 2, c.cv).setValue(Number(r.cvNo)); if (c.liquidated) sh.getRange(i + 2, c.liquidated).setValue('YES'); }
+          else if (mark) { sh.getRange(i + 2, c.status).setValue(mark); if (r.cvNo) sh.getRange(i + 2, c.cv).setValue(Number(r.cvNo)); }
           return;
         }
       } catch (e) { console.error(e); }
@@ -179,9 +182,18 @@ function googleStore() {
   return store;
 }
 
-function letter(lines, extra) {
+var LOGO_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAHAAAABwCAMAAADxPgR5AAAAwFBMVEUDo7n+/v4AnbRRvMfP7O2W1ds3ssFvx88mrLy34uWo3OHc8fEzsL5bwMqDztWj2t4rrsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8eCh1AAAAQHRSTlP//////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfoFaKgAAAqlJREFUeNrtmuly6yAMhVkEEnhJ3/9pr+3WS1w7QYJypx3Or0w84y+AhA8nVqqpqampqakpUSZB5VhKkU8RqQJUo6wDnaguIuUhDTnNVLQ5SNQCRSVFUtAidbJBGuq0VCghks6QhAg5QO3ZE/rI4mng8qzOlDM1J3QW1R0gc4gm5gM1a0YL8DSj/UvMqNYjA4glgIEBdCWAjFb8pcDurwABQpwUAnQ/PKUQcfC0W7rpU2/RhU7Qh2+B4LBXF95w+cZjBA2cx/4bYOfsa0M4XSSWsXkJDCdaCSf8Auj6w40Xj2wtLhqsV1InfAt0u8+dp204e+RpaUX2+wYY/I5T/s6Qw+jZxvQS2A0HB4kvHUHgGtMroNt+tvHv25RpEy+A2x0MxbIb9yUQerOunSv9pLgCwm4FEt1c3pSG7ULqpu6yimblmT7VrMasPgxsZxWyGj+wjdVDsrltxQFsnpNmCVHGQ+lDw5je6Y6YPMiKFAwRs17W/c8olQdmDs8gdGAziEn9B7gN77PILa9ojnIM3L4/sM4WjyekofH1IGefs/5SFPrS8VvkdhfbBKTNVRx3dyYwfrd+FsPZw4Qnx2joIXbesPuyJ5dLdsDRzZpsGqmjOTwngTzgV4WPeG6om0h22SfkZ4sYzdrwkGD8putDyHrqIx0bMKBXt8Z6meZHiTBqutd4dLhenU4v5nNNbzuGD+xPxjREROv9vMPSh5+qxwUoGLcpI8xnxflebnbCHqGuC8wPFnjAAukX/MAzsBywRNrGApKuCywS0ELVivkf8aWrDbS1E2FOzfi6M1qk7XVfdyPlnrqp5goWKRv+sS1vFQXH0ow/ZKV/yUJd3iThDr7lZHxfioJBZp181ywjneasynw3wqjepkqeefNfbSn7gktTU1NTU9Nf1z96Nx0G/IB3/gAAAABJRU5ErkJggg==';
+function sendLetter(m) {
+  m.name = 'Ikthus App'; m.inlineImages = { logo: Utilities.newBlob(Utilities.base64Decode(LOGO_PNG), 'image/png', 'ikthus.png') }; MailApp.sendEmail(m);
+}
+/* The look of every email: logo, heading, message, and a button or the code. */
+function letter(title, lines, extra, foot) {
   var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
-  return '<div style="font-family:Arial,sans-serif;max-width:520px;color:#10323a"><div style="background:#03a3b9;color:#fff;padding:14px 20px;font-size:18px;font-weight:700">Ikthus</div><div style="padding:20px;line-height:1.5">' + lines.map(function (l) { return '<p style="margin:0 0 10px">' + esc(l) + '</p>'; }).join('') + '<div style="margin-top:18px">' + extra + '</div></div></div>';
+  return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef4f5;font-family:Arial,Helvetica,sans-serif;color:#10323a"><tr><td align="center" style="padding:28px 12px">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #d5e2e5;border-radius:14px">' +
+    '<tr><td style="padding:22px 28px;border-bottom:3px solid #03a3b9"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="cid:logo" width="48" height="48" alt="Ikthus" style="display:block;border:0;border-radius:10px"></td><td style="padding-left:14px"><div style="font-size:19px;font-weight:bold;color:#055a69">Ikthus Dumaguete</div><div style="font-size:13px;color:#53707a;padding-top:2px">Ikthus App</div></td></tr></table></td></tr>' +
+    '<tr><td style="padding:26px 28px 28px;font-size:15px;line-height:1.55"><div style="font-size:20px;line-height:1.35;font-weight:bold;padding-bottom:12px">' + esc(title) + '</div>' + lines.map(function (l) { return '<p style="margin:0 0 9px">' + esc(l).replace(/\n/g, '<br>') + '</p>'; }).join('') + '<div style="padding-top:16px">' + extra + '</div></td></tr>' +
+    '<tr><td style="padding:14px 28px;border-top:1px solid #d5e2e5;font-size:12px;line-height:1.5;color:#53707a">' + esc(foot) + '</td></tr></table></td></tr></table>';
 }
 
 function isDate(v) { return Object.prototype.toString.call(v) === '[object Date]'; }
@@ -219,6 +231,24 @@ function writeReport(e) {
   }
   return { ok: true, message: name + (book.sheets.length > 1 ? ', ' + sh.getName() : '') + ', row ' + row };
 }
+/* Takes a released request out of Step 3 again and closes the gap. */
+function unwriteReport(e) {
+  var book = reportFor(e.date.slice(0, 7)); if (!book.ss) return { ok: true };
+  var hits = []; book.sheets.map(stepThree).filter(Boolean).forEach(function (s) { s.rows.forEach(function (r) { if (r.cv === String(e.cv)) hits.push({ s: s, row: r.row, amount: r.amount }); }); });
+  if (hits.length > 1) hits = hits.filter(function (h) { return Math.abs(h.amount - e.amount) < 0.005; });
+  if (!hits.length) return { ok: true }; if (hits.length > 1) return { ok: false, message: book.name + ' has CV ' + e.cv + ' more than once. Please remove the right row there first.' };
+  var sh = hits[0].s.sheet, row = hits[0].row, last = hits[0].s.last, wide = Math.max.apply(null, Object.keys(hits[0].s.cols).map(function (k) { return hits[0].s.cols[k]; })), n = last - row;
+  if (n > 0) {
+    var below = sh.getRange(row + 1, 1, n, wide), typed = below.getFormulas().some(function (r) { return r.some(String); });
+    if (!typed) { sh.getRange(row, 1, n, wide).setValues(below.getValues().map(function (r) { return r.map(function (v) { return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v; }); })); row = last; }
+  }
+  sh.getRange(row, 1, 1, wide).clearContent(); SpreadsheetApp.flush(); return { ok: true };
+}
+function renumberReport(date, from, to) {
+  var book = reportFor(date.slice(0, 7)); if (!book.ss) return;
+  book.sheets.map(stepThree).filter(Boolean).forEach(function (s) { s.rows.forEach(function (r) { if (r.cv === String(from)) s.sheet.getRange(r.row, s.cols.cv).setValue(Number(to)); }); }); SpreadsheetApp.flush();
+}
+
 /* Finds a month's report: its tab in "<Year> Financial Report", or its own file for 2026 and earlier. */
 var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function shown(ss) { return ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }); }
@@ -391,10 +421,10 @@ function stepThree(sh) {
   f = sh.getRange(1, cols.amount, rows, 1).getFormulas();
   var end = -1; for (i = head + 1; i < rows; i++) if (/^=\s*SUM/i.test(f[i][0])) { end = i; break; }
   if (end < 0) return null;
-  var last = head, cvs = [];
+  var last = head, cvs = [], list = [], sums = sh.getRange(1, cols.amount, rows, 1).getValues();
   for (i = head + 1; i < end; i++) {
-    if (v[i][cols.cv - 1]) cvs.push(v[i][cols.cv - 1].trim());
+    if (v[i][cols.cv - 1]) { cvs.push(v[i][cols.cv - 1].trim()); list.push({ row: i + 1, cv: v[i][cols.cv - 1].trim(), amount: Number(sums[i][0]) }); }
     if (['date', 'cv', 'account', 'description', 'amount'].some(function (k) { return v[i][cols[k] - 1].trim(); })) last = i;
   }
-  return { sheet: sh, cols: cols, cvs: cvs, free: last + 1 < end ? last + 2 : 0 };
+  return { sheet: sh, cols: cols, cvs: cvs, rows: list, last: last + 1, free: last + 1 < end ? last + 2 : 0 };
 }

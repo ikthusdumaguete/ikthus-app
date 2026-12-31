@@ -120,3 +120,4 @@ main{padding:1.25rem 1rem 6.5rem}.demo{padding:.5rem 1rem}h1{font-size:1.5rem}.f
 .ttable small{display:block;font-size:.8rem}.ttable td{vertical-align:top}.ttable tfoot th,.ttable tfoot td{border-top:2px solid var(--ink)}
 @media(max-width:860px){.tsun{grid-template-columns:1fr}.tall b{font-size:1.02rem}.tall div{padding:.7rem .6rem}.twho{grid-template-columns:1fr}.th{display:none}.tline{grid-template-columns:repeat(3,1fr);gap:.2rem .5rem}.tline strong{grid-column:1/-1}.tline i{display:block}.tcell,.tsum{padding:.35rem 0;margin:0}.tline b{font-size:.95rem}}
 @media(max-width:860px){.tall{grid-template-columns:1fr 1fr}.tall .key{grid-column:1/-1}.ttable{font-size:.78rem}.ttable small{font-size:.72rem}}
+.what-goes{margin:.75rem 0;padding-left:1.2rem;display:grid;gap:.35rem}

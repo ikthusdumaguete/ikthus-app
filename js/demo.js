@@ -19,6 +19,7 @@ var IkthusDemo = (function () {
       mail: function (to, s, l, id) { mails.push({ to: to, subject: s, lines: l, id: id }); }, sendCode: function (to) { mails.push({ to: [to], subject: 'code' }); },
       saveFile: function (f) { var id = 'f' + (++n); files[id] = f; return { id: id, name: f.name }; }, readFile: function (id) { return files[id]; },
       writeReport: function (e) { if (store.reportFull) return { ok: false, message: 'Step 3 of the report is full.' }; report.push(e); return { ok: true, message: 'Demo report' }; },
+      unwriteReport: function (e) { var i = report.findIndex(function (x) { return String(x.cv) === String(e.cv); }); if (i >= 0) report.splice(i, 1); return { ok: true }; }, renumberReport: function (d, a, b) { report.forEach(function (x) { if (String(x.cv) === String(a)) x.cv = b; }); }, trashFile: function (id) { delete files[id]; }, files: files,
       markSource: function (r, s) { if (r.source) marks.push([r.source, s, r.cvNo]); },
       writeTithes: function (e, before) { if (store.reportFull) return { ok: false, message: 'Step 2 is full.' }; if (before) store.income = store.income.filter(function (x) { return x.sunday !== before.sunday || x.center !== before.center; }); if (e) store.income.push(e); return { ok: true, message: 'Demo report' }; }, income: [],
       readReport: function (m) {

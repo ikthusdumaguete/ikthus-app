@@ -167,3 +167,13 @@ test('tithes are kept per Sunday and center, and reported in the month they were
   s.reportFull = true; d = save('2027-01-10', row('2027-01-03', 'South', 5, 1)); A.equal(d.list.find(t => t.id === '2027-01-03|South').report, 'no'); s.reportFull = false; go('f', 'retryTithes'); A.equal(s.income.length, 4);
   d = go('f', 'removeTithes', { id: '2027-01-03|South' }); A.equal(s.income.length, 3); A.equal(d.missing[0].sunday, '2027-01-03'); A.equal(go('f', 'load').tithesDue, 2); A.equal(go('r', 'load').tithesDue, 0);
 });
+test('deleting takes a request out everywhere and closes the gap in the CV numbers', () => {
+  const { s, go, ask, get } = world(), three = ['A', 'B', 'C'].map(d => { const id = ask({ description: d }).id; go('a', 'decide', { id, approve: true }); return id; }); three.forEach(id => go('f', 'makeVouchers', { ids: [id] })); go('f', 'release', { ids: three });
+  A.deepEqual(s.report.map(x => [x.cv, x.description]), [['327', 'A'], ['328', 'B'], ['329', 'C']]);
+  for (const w of ['r', 'a', 'm']) A.throws(() => go(w, 'remove', { id: three[1] }), /not allowed/);
+  go('f', 'message', { id: three[1], text: 'hi' }); go('f', 'remove', { id: three[1] }); A.equal(get(three[1]), undefined); A.equal(get(three[2]).cvNo, '328'); A.deepEqual(s.report.map(x => [x.cv, x.description]), [['327', 'A'], ['328', 'C']]); A.equal(s.tables.Messages.length, 0); A.ok(s.tables.Log.some(l => l.action === 'Request deleted' && /CV 328/.test(l.note)));
+  go('f', 'remove', { id: three[0], back: true }); A.equal(get(three[0]).status, 'approved'); A.equal(get(three[0]).cvNo, ''); A.equal(get(three[2]).cvNo, '327'); go('f', 'makeVouchers', { ids: [three[0]] }); A.equal(get(three[0]).cvNo, '328');
+  s.setSetting('nextCv', '329'); go('f', 'remove', { id: three[0] }); go('f', 'remove', { id: three[2] }); A.equal(go('m', 'settings').settings.nextCv, 327); A.equal(s.report.length, 0); A.equal(ask().id, 'REQ-2026-0001');
+  s.form = [{ source: 'x', sent: '2026-12-30', name: 'G', email: 'g@x.co', ministry: '', accountType: '', description: 'form', type: 'Cash Advance', center: 'N/A', amount: '5', activityDate: '', receipts: '' }]; s.setSetting('formSince', '2026-12-01');
+  const c = global.IkthusCore.create(s); c.fromForm(); const f = s.tables.Requests.find(r => r.source === 'x'); go('f', 'remove', { id: f.id }); A.equal(c.fromForm(), 0);
+});

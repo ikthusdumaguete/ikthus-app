@@ -398,8 +398,36 @@ var IkthusCore = (function () {
       return snapshot(me);
     };
 
+    /* Deleting takes a request out of every place. With p.back, it is only sent back to "To prepare". Either way its CV number is
+       given up and the later ones move down by one, so the numbers have no gap. */
+    act.remove = function (me, p) {
+      need(me, 'finance');
+      var r = find(p.id), cv = Number(r.cvNo) || 0, back = !!p.back;
+      if (back && ['voucher', 'released'].indexOf(r.status) < 0) fail('This request has no voucher to take back.');
+      if (r.report === 'yes') { var res = store.unwriteReport({ date: r.releasedOn, cv: r.cvNo, amount: Number(r.amount) }); if (!res.ok) fail(res.message); }
+      if (r.releasedOn) forgetMonth(r.releasedOn.slice(0, 7));
+      if (back) {
+        store.update('Requests', r.id, { status: 'approved', cvNo: '', cvYear: '', cvDate: '', releasedOn: '', releasedBy: '', report: '', reportNote: '', actual: '', returned: '', liquidatedAt: '' });
+        log(me, r.id, 'Sent back to To prepare', cv ? 'CV ' + cv + ' was given up' : ''); r.cvGone = true; r.cvNo = ''; store.markSource(r, '');
+      } else {
+        view(r).files.forEach(function (f) { store.trashFile(f.id); });
+        ['Messages', 'Log'].forEach(function (t) { store.list(t).filter(function (x) { return x.requestId === r.id; }).forEach(function (x) { store.remove(t, x.id); }); });
+        if (r.source) { var gone = JSON.parse(store.setting('deletedForms') || '[]'); gone.push(r.source); store.setSetting('deletedForms', JSON.stringify(gone)); r.cvGone = true; r.cvNo = ''; store.markSource(r, 'CANCELLED'); }
+        store.remove('Requests', r.id);
+        log(me, '', 'Request deleted', r.id + ', ' + r.payee + ', ' + peso(r.amount) + (cv ? ', CV ' + cv : '') + ', ' + r.status + ': ' + r.description);
+      }
+      if (cv) {
+        if (Number(store.setting('nextCv')) > cv) store.setSetting('nextCv', String(Number(store.setting('nextCv')) - 1));
+        store.list('Requests').filter(function (x) { return Number(x.cvNo) > cv; }).sort(function (a, b) { return a.cvNo - b.cvNo; }).forEach(function (x) {
+          var now = String(Number(x.cvNo) - 1); if (x.report === 'yes') store.renumberReport(x.releasedOn, x.cvNo, now);
+          store.update('Requests', x.id, { cvNo: now }); log(me, x.id, 'CV ' + x.cvNo + ' became CV ' + now); if (x.status === 'released') store.markSource(find(x.id), x.liquidatedAt ? 'LIQUIDATED' : 'DISBURSED');
+        });
+      }
+      return snapshot(me);
+    };
+
     /* Automatic payments: repeated every week, so nobody has to request or approve them. */
-    function newId() { var y = store.today().slice(0, 4), n = store.list('Requests').filter(function (r) { return r.id.indexOf('REQ-' + y) === 0; }).length + 1; return 'REQ-' + y + '-' + ('000' + n).slice(-4); }
+    function newId() { var y = store.today().slice(0, 4), n = store.list('Requests').reduce(function (a, r) { return r.id.indexOf('REQ-' + y) === 0 ? Math.max(a, Number(r.id.slice(9))) : a; }, 0) + 1; return 'REQ-' + y + '-' + ('000' + n).slice(-4); }
     var ROBOT = { name: 'Automatic', email: '' };
     // Adds the next date to the voucher that is still being prepared, or starts a new one.
     function addWeek(a, who) {
@@ -599,9 +627,10 @@ var IkthusCore = (function () {
     /* Open rows from the old Google Form */
     act.formRows = function (me) {
       need(me, 'finance');
-      var have = {}; store.list('Requests').forEach(function (r) { if (r.source) have[r.source] = 1; });
+      var have = taken();
       return store.formRows().filter(function (f) { return !have[f.source]; });
     };
+    function taken() { var have = {}; JSON.parse(store.setting('deletedForms') || '[]').forEach(function (k) { have[k] = 1; }); store.list('Requests').forEach(function (r) { if (r.source) have[r.source] = 1; }); return have; }
     act.importRows = function (me, p) {
       var rows = act.formRows(me).filter(function (f) { return (p.sources || []).indexOf(f.source) >= 0; });
       if (!rows.length) fail('Choose at least one request.');
@@ -610,8 +639,7 @@ var IkthusCore = (function () {
     };
     // New Google Form requests come in by themselves, so people can keep using the form.
     function fromForm() {
-      var since = store.setting('formSince'), have = {}; if (!since) return 0;
-      store.list('Requests').forEach(function (r) { if (r.source) have[r.source] = 1; });
+      var since = store.setting('formSince'), have = taken(); if (!since) return 0;
       var rows = store.formRows().filter(function (f) { return !have[f.source] && f.sent >= since; }).reverse();
       if (rows.length) bring(rows, { name: 'Google Form', email: '' });
       return rows.length;

@@ -51,6 +51,10 @@ From 2027 there is one Google Sheet a year, "<Year> Financial Report", with a ta
 
 Finance enters the total and the envelopes of each Sunday under **Tithes**, for South and North. Several Sundays can be counted together. The count goes into Step 2 of the month in which it was counted, and the description says which Sunday it is from, so a finished month never changes. The Report screen also shows the tithes by Sunday.
 
+## Deleting a request
+
+Finance can press **Delete** on any request. It removes the request, its conversation, its receipts and its row in the financial report. The CV numbers after it move down by one, in the app and in the report. **Back to To prepare** keeps the request and only gives up its voucher. A line about each deletion stays in the Log tab of the database.
+
 ## Protecting a shared email
 
 An account can add a passcode in Settings. Signing in then needs the emailed code and the passcode, and the sign-in lasts one day. If it is forgotten, run `resetPasscode` in the Google script. Anyone who can open the Google account itself can still open the database and reports in Drive, so keep that password private too.
