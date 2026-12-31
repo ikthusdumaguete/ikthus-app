@@ -3,7 +3,7 @@ global.IkthusCore = require('../js/core.js'); const Demo = require('../js/demo.j
 function world() {
   const s = Demo.makeStore({ today: '2026-12-31' }), c = IkthusCore.create(s);
   [['r@x.co', ''], ['a@x.co', 'approver'], ['f@x.co', 'finance'], ['m@x.co', 'admin']].forEach(([e, r], i) => { s.insert('People', { id: 'p' + i, email: e, name: e, roles: r }); s.insert('Sessions', { id: s.hash(e), email: e, expires: '9e15' }); });
-  s.setSetting('nextCvYear', '2026'); s.setSetting('nextCv', '327');
+  s.setSetting('nextCv', '327');
   const go = (who, a, p) => c.handle(a, p, who + '@x.co');
   const ask = (o = {}) => go('r', 'submit', { side: 'Operation', area: 'Worship', unit: 'iSWAAT', kind: 'food', type: 'Cash Advance', center: 'N/A', payee: 'Ana Cruz', description: 'Snacks', amount: '1,500', activityDate: '2026-12-31', ...o }).requests[0];
   const get = id => s.list('Requests').find(r => r.id === id);
@@ -38,11 +38,11 @@ test('raising the amount goes back for approval, lowering does not, and the CV n
   go('f', 'edit', { id: r.id, amount: 5000, note: 'more' }); A.equal(get(r.id).status, 'pending'); A.throws(() => go('f', 'release', { ids: [r.id] }));
   go('a', 'decide', { id: r.id, approve: true }); go('f', 'makeVouchers', { ids: [r.id] }); A.equal(get(r.id).cvNo, '327');
 });
-test('CV numbers never repeat and restart each year', () => {
+test('CV numbers never repeat and carry on into the new year', () => {
   const { s, go, ask, get } = world(), ids = [ask(), ask(), ask()].map(r => r.id); ids.forEach(id => go('a', 'decide', { id, approve: true }));
   go('f', 'makeVouchers', { ids: ids.slice(0, 2) }); A.deepEqual(ids.slice(0, 2).map(i => get(i).cvNo), ['327', '328']);
   A.throws(() => go('m', 'saveSettings', { nextCv: 300 }), /already used/);
-  s.day = '2027-01-03'; go('f', 'makeVouchers', { ids: [ids[2]] }); A.equal(get(ids[2]).cvNo, '1');
+  s.day = '2027-01-03'; go('f', 'makeVouchers', { ids: [ids[2]] }); A.equal(get(ids[2]).cvNo, '329'); A.equal(get(ids[2]).cvDate, '2027-01-03');
 });
 test('a full report does not block release and can be retried', () => {
   const { s, go, ask, get } = world(), r = ask(); go('a', 'decide', { id: r.id, approve: true }); go('f', 'makeVouchers', { ids: [r.id] }); s.reportFull = true;

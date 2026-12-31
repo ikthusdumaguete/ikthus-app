@@ -29,7 +29,7 @@ function setup() {
   var store = googleStore(), owner = Session.getEffectiveUser().getEmail().toLowerCase();
   if (!store.list('People').some(function (p) { return p.email === owner; }))
     store.insert('People', { id: store.uid(), email: owner, name: 'Ikthus Admin', roles: 'finance,admin', createdAt: store.now() });
-  if (!store.setting('nextCv')) { store.setSetting('nextCvYear', '2026'); store.setSetting('nextCv', '327'); }
+  if (!store.setting('nextCv')) store.setSetting('nextCv', '327');
   if (!store.setting('requestsSheet')) {
     var f = newestSheetNamed('CASH DISBURSEMENT MONITORING'); if (f) store.setSetting('requestsSheet', f.getUrl());
   }

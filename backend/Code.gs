@@ -31,7 +31,7 @@ function setup() {
   var store = googleStore(), owner = Session.getEffectiveUser().getEmail().toLowerCase();
   if (!store.list('People').some(function (p) { return p.email === owner; }))
     store.insert('People', { id: store.uid(), email: owner, name: 'Ikthus Admin', roles: 'finance,admin', createdAt: store.now() });
-  if (!store.setting('nextCv')) { store.setSetting('nextCvYear', '2026'); store.setSetting('nextCv', '327'); }
+  if (!store.setting('nextCv')) store.setSetting('nextCv', '327');
   if (!store.setting('requestsSheet')) {
     var f = newestSheetNamed('CASH DISBURSEMENT MONITORING'); if (f) store.setSetting('requestsSheet', f.getUrl());
   }
@@ -307,7 +307,7 @@ var IkthusCore = (function () {
 
   var STATUS = { pending: 'Waiting for approval', approved: 'With Finance', voucher: 'Voucher ready', released: 'Released', declined: 'Declined', cancelled: 'Cancelled' };
   var ROLES = ['approver', 'finance', 'admin'];
-  var EDITABLE_SETTINGS = ['preparedBy', 'preparedTitle', 'requestsSheet', 'nextCvYear', 'nextCv'];
+  var EDITABLE_SETTINGS = ['preparedBy', 'preparedTitle', 'requestsSheet', 'nextCv'];
   var MAX_FILE = 5 * 1024 * 1024;
 
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -375,10 +375,10 @@ var IkthusCore = (function () {
         settings: { preparedBy: store.setting('preparedBy') || '', preparedTitle: store.setting('preparedTitle') || 'Finance Officer' }
       };
     }
-    function nextCv(year) {
-      var used = store.list('Requests').filter(function (r) { return r.cvNo && String(r.cvYear) === String(year); }).map(function (r) { return Number(r.cvNo); });
-      var start = String(store.setting('nextCvYear')) === String(year) ? Number(store.setting('nextCv')) || 1 : 1;
-      return Math.max.apply(null, [start].concat(used.map(function (n) { return n + 1; })));
+    // CV numbers carry on from year to year. They never restart by themselves.
+    function nextCv() {
+      var used = store.list('Requests').filter(function (r) { return r.cvNo; }).map(function (r) { return Number(r.cvNo) + 1; });
+      return Math.max.apply(null, [Number(store.setting('nextCv')) || 1].concat(used));
     }
 
     /* Signing in */
@@ -505,7 +505,7 @@ var IkthusCore = (function () {
       rows.forEach(function (r) { if (r.status !== 'approved') fail(r.id + ' is not waiting for a voucher.'); });
       rows.forEach(function (r) {
         var c = { status: 'voucher' };
-        if (!r.cvNo) { c.cvNo = String(nextCv(year)); c.cvYear = year; c.cvDate = today; }
+        if (!r.cvNo) { c.cvNo = String(nextCv()); c.cvYear = year; c.cvDate = today; }
         store.update('Requests', r.id, c);
         log(me, r.id, 'Voucher CV ' + (r.cvNo || c.cvNo) + ' prepared');
       });
@@ -642,18 +642,18 @@ var IkthusCore = (function () {
     /* Settings */
     act.settings = function (me) {
       need(me, 'admin');
-      var s = {}, y = store.today().slice(0, 4);
+      var s = {};
       EDITABLE_SETTINGS.forEach(function (k) { s[k] = store.setting(k) || ''; });
-      s.nextCvYear = y; s.nextCv = nextCv(y);
+      s.nextCv = nextCv();
       return { settings: s, people: store.list('People').map(function (p) { return { email: p.email, name: p.name, roles: String(p.roles || '').split(',').filter(Boolean) }; }), automatic: store.list('Automatic') };
     };
     act.saveSettings = function (me, p) {
       need(me, 'admin');
       if (p.nextCv != null) {
-        var y = store.today().slice(0, 4), n = Number(p.nextCv);
+        var n = Number(p.nextCv);
         if (!(n >= 1) || n % 1) fail('The next CV number must be a whole number.');
-        store.setSetting('nextCvYear', y); store.setSetting('nextCv', String(n));
-        if (nextCv(y) !== n) fail('CV ' + (nextCv(y) - 1) + ' is already used, so the next number is ' + nextCv(y) + '.');
+        store.setSetting('nextCv', String(n));
+        if (nextCv() !== n) fail('CV ' + (nextCv() - 1) + ' is already used, so the next number is ' + nextCv() + '.');
       }
       ['preparedBy', 'preparedTitle', 'requestsSheet'].forEach(function (k) { if (p[k] != null) store.setSetting(k, clean(p[k], 300)); });
       return act.settings(me);
