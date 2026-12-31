@@ -39,6 +39,7 @@ The report must be a Google Sheet named like `January 2027 Financial Report`, wi
 
 ## Good to know
 
+- Requests sent with the old Google Form arrive for approval by themselves. Their row is marked DISBURSED, with the CV number, when Finance releases them. People get emails from the app only after they have signed in once.
 - CV numbers carry on from year to year. An admin can change the next number in Settings.
 - If Finance raises an approved amount, the request goes back to the approver. Lowering it does not.
 - A free Gmail account can send about 100 emails a day. Sign-in codes and notices share that limit.

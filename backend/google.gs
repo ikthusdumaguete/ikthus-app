@@ -39,12 +39,18 @@ function setup() {
     if (!store.list('Automatic').length) (PRIVATE_SETUP.automatic || []).forEach(function (a) { store.insert('Automatic', Object.assign({ id: store.uid(), active: 'yes', center: 'N/A', fund: 'General Fund' }, a)); });
   }
   if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'everyMorning'; })) ScriptApp.newTrigger('everyMorning').timeBased().everyDays(1).atHour(5).create();
+  if (!store.setting('formSince')) store.setSetting('formSince', '2026-12-22');
+  var form = (String(store.setting('requestsSheet')).match(/[-\w]{30,}/) || [])[0];
+  if (form && !ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'formSent'; })) ScriptApp.newTrigger('formSent').forSpreadsheet(form).onFormSubmit().create();
   everyMorning();
   console.log('Setup finished. Sign in to the app with ' + owner);
 }
 
 /* Google runs this each morning to add the weekly payments that are due. */
-function everyMorning() { IkthusCore.create(googleStore()).daily(); }
+function everyMorning() { IkthusCore.create(googleStore()).daily(); formSent(); }
+
+/* Google runs this each time someone sends the old request form. The morning run catches anything missed. */
+function formSent() { try { IkthusCore.create(googleStore()).fromForm(); } catch (e) { console.error(e.stack || e); } }
 
 function doGet() { return ContentService.createTextOutput('The Ikthus app backend is running.'); }
 
@@ -136,9 +142,9 @@ function googleStore() {
       var shown = sh.getRange(2, 1, n, sh.getLastColumn()).getDisplayValues(), raw = sh.getRange(2, 1, n, 1).getValues(), dates = c.activity ? sh.getRange(2, c.activity, n, 1).getValues() : [];
       shown.forEach(function (r, i) {
         var get = function (k) { return c[k] ? r[c[k] - 1] : ''; }, amount = Number(get('amount').replace(/[^\d.]/g, ''));
-        if (!(isDate(raw[i][0])) || get('status') || get('cv') || !(amount > 1)) return;
-        out.push({ source: String(raw[i][0].getTime()) + '|' + get('email').toLowerCase(), submitted: r[0], name: get('name'), email: get('email'), type: get('type'), center: get('center').trim(), ministry: get('ministry'), accountType: get('accountType'),
-          description: get('description'), purpose: get('purpose'), amount: String(amount), receipts: get('receipts'), activityDate: dates[i] && isDate(dates[i][0]) ? Utilities.formatDate(dates[i][0], sh.getParent().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : '' });
+        if (!(isDate(raw[i][0])) || get('status') || get('cv') || (get('amount').trim() && amount === 1)) return; // an amount of 1 was used for tests
+        out.push({ sent: Utilities.formatDate(raw[i][0], sh.getParent().getSpreadsheetTimeZone(), 'yyyy-MM-dd'), source: String(raw[i][0].getTime()) + '|' + get('email').toLowerCase(), submitted: r[0], name: get('name'), email: get('email'), type: get('type'), center: get('center').trim(), ministry: get('ministry'), accountType: get('accountType'),
+          description: get('description'), purpose: get('purpose'), amount: amount > 0 ? String(amount) : '', receipts: get('receipts'), activityDate: dates[i] && isDate(dates[i][0]) ? Utilities.formatDate(dates[i][0], sh.getParent().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : '' });
       });
       return out.reverse();
     },

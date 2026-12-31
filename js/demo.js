@@ -29,7 +29,7 @@ var IkthusDemo = (function () {
       ['requester@demo', 'Sample Requester', ''], ['approver@demo', 'Governance Approver', 'approver'], ['finance@demo', 'Finance Officer', 'finance'], ['admin@demo', 'App Admin', 'admin']];
     ppl.forEach(function (p, i) { s.insert('People', { id: 'p' + i, email: p[0], name: p[1], roles: p[2] }); s.insert('Sessions', { id: s.hash(p[0]), email: p[0], expires: '9e15' }); });
     s.setSetting('preparedBy', 'FINANCE OFFICER'); s.setSetting('nextCv', '327');
-    s.form = [{ source: 'CURRENT!183', name: 'Sample Member', email: 'member@demo', ministry: 'iSwaat', accountType: 'Worship Services', description: 'Refreshments', type: 'Cash Advance', center: 'Ikthus North (Citymall)', amount: '999', activityDate: s.today(), receipts: '' }];
+    s.form = [{ source: 'CURRENT!183', sent: '2026-01-01', name: 'Sample Member', email: 'member@demo', ministry: 'iSwaat', accountType: 'Worship Services', description: 'Refreshments', type: 'Cash Advance', center: 'Ikthus North (Citymall)', amount: '999', activityDate: s.today(), receipts: '' }];
     var add = function (side, area, unit, kind, type, center, payee, d, a) {
       core.handle('submit', { side: side, area: area, unit: unit, kind: kind, type: type, center: center, payee: payee, description: d, amount: a, activityDate: s.today(), files: type === 'Reimbursement' ? [{ name: 'receipt.png', mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' }] : [] }, 'requester@demo');
       return s.tables.Requests[s.tables.Requests.length - 1].id;

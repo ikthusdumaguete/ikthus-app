@@ -59,7 +59,7 @@ test('sign-in needs the right code and locks after five tries', () => {
   c.handle('signOut', {}, token); A.throws(() => c.handle('load', {}, token));
 });
 test('old Google Form rows import once and are marked when released', () => {
-  const { s, go, get } = world(); s.form = [{ source: 'CURRENT!183', name: 'Ana', email: 'R@x.co', ministry: 'iSwaat', accountType: 'Worship Services', description: 'Snacks', type: 'Cash Advance', center: 'N/A', amount: '999', activityDate: '' }];
+  const { s, go, get } = world(); s.form = [{ source: 'CURRENT!183', purpose: '', name: 'Ana', email: 'R@x.co', ministry: 'iSwaat', accountType: 'Worship Services', description: 'Snacks', type: 'Cash Advance', center: 'N/A', amount: '999', activityDate: '' }];
   go('f', 'importRows', { sources: ['CURRENT!183'] }); A.equal(go('f', 'formRows').length, 0); const id = s.list('Requests')[0].id; A.equal(get(id).unit, 'iSWAAT');
   go('a', 'decide', { id, approve: true }); go('f', 'makeVouchers', { ids: [id] }); go('f', 'release', { ids: [id] }); A.deepEqual(s.marks[0], ['CURRENT!183', 'DISBURSED', '327']);
 });
@@ -94,4 +94,14 @@ test('vouchers and the report name the center and team', () => {
   const b = { side: 'Operation', area: 'Worship', unit: 'iSWAAT', center: 'Ikthus North (Citymall)' };
   A.equal(f({ ...b, description: 'IKTHUS NORTH: iSwaat - Water' }), 'IKTHUS NORTH: iSwaat - Water'); A.equal(f({ ...b, description: 'iSwaat stocks' }), 'Ikthus North: iSwaat stocks'); A.equal(f({ ...b, description: 'North side lights' }), 'Ikthus North: iSWAAT - North side lights');
   A.equal(f({ ...b, auto: 'x', description: 'City Mall rental for Jan 10, 2027' }), 'City Mall rental for Jan 10, 2027'); A.equal(f({ ...b, center: 'N/A', description: 'Van' }), 'Van'); A.equal(f({ side: 'Administration', area: 'Rentals', center: 'Ikthus South (Robinsons)', description: 'Rent' }), 'Rent');
+});
+test('Google Form requests come in by themselves, once, without emailing people who do not know the app', () => {
+  const { s, c, go, get } = world(), row = o => ({ sent: '2026-12-29', name: 'Lia', email: 'lia@x.co', ministry: 'OTHERS', accountType: 'Rentals', description: 'Robinsons Cinema & Storage Rental ', purpose: 'June 2026-October 2026', type: 'Cash Advance', center: 'Ikthus South (Robinsons)', amount: '243500', activityDate: '2026-12-29', receipts: '', ...o });
+  s.form = [row({ source: 'b' }), row({ source: 'a', sent: '2026-05-19', amount: '500' }), row({ source: 'c', ministry: 'iSwaat', accountType: 'Worship Services', description: 'Snacks', purpose: 'Snacks', amount: '' })];
+  A.equal(c.fromForm(), 0, 'off until a start date is set'); s.setSetting('formSince', '2026-12-22'); A.equal(c.fromForm(), 2); A.equal(c.fromForm(), 0);
+  const all = s.list('Requests'), rent = all.find(r => r.source === 'b'), snack = all.find(r => r.source === 'c');
+  A.equal(rent.status, 'pending'); A.equal(rent.amount, '243500'); A.equal(rent.description, 'Robinsons Cinema & Storage Rental (June 2026-October 2026)'); A.equal(rent.account, 'Worship | Rental Expense'); A.equal(snack.amount, '0'); A.equal(snack.description, 'Snacks');
+  A.equal(s.mails.length, 1); A.deepEqual(s.mails[0].to, ['a@x.co']);
+  A.throws(() => go('a', 'decide', { id: snack.id, approve: true }), /amount/); go('a', 'decide', { id: snack.id, approve: true, amount: '1,200' }); A.equal(get(snack.id).amount, '1200'); go('a', 'decide', { id: rent.id, approve: true, amount: '5' }); A.equal(get(rent.id).amount, '243500');
+  go('f', 'makeVouchers', { ids: [snack.id, rent.id] }); go('f', 'release', { ids: [snack.id] }); A.ok(!s.mails.some(m => m.to.includes('lia@x.co'))); A.deepEqual(s.marks.at(-1).slice(0, 2), ['c', 'DISBURSED']);
 });

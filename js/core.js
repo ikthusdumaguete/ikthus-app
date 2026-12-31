@@ -131,6 +131,8 @@ var IkthusCore = (function () {
       var seen = {}; to = to.filter(function (e) { return e && !seen[e] && (seen[e] = 1); });
       if (to.length) store.mail(to, subject, lines);
     }
+    // Only people who have signed in to the app get its emails. Others may know just the Google Form.
+    function tellRequester(r, subject, lines) { if (person(r.email)) tell([r.email], subject, lines); }
     function brief(r) { return [r.payee + ' requests ' + peso(r.amount), r.type + ' for ' + r.area + (r.unit ? ' / ' + r.unit : ''), r.description]; }
     function checkFiles(list) {
       var l = (list || []).slice(0, 5);
@@ -240,7 +242,7 @@ var IkthusCore = (function () {
       var note = clean(p.note, 300); if (fin && !own && !note) fail('Give a reason for cancelling.');
       store.update('Requests', r.id, { status: 'cancelled' });
       log(me, r.id, 'Cancelled', note);
-      if (!own) tell([r.email], 'Cancelled: ' + r.id, ['Finance cancelled your request.', 'Reason: ' + note].concat(brief(r)));
+      if (!own) tellRequester(r, 'Cancelled: ' + r.id, ['Finance cancelled your request.', 'Reason: ' + note].concat(brief(r)));
       store.markSource(r, 'CANCELLED');
       return snapshot(me);
     };
@@ -250,10 +252,11 @@ var IkthusCore = (function () {
       need(me, 'approver');
       var r = find(p.id); if (r.status !== 'pending') fail('This request was already decided.');
       var note = clean(p.note, 300); if (!p.approve && !note) fail('Give a reason so the requester knows what to fix.');
+      if (p.approve && !Number(r.amount)) { r.amount = String(money(p.amount)); store.update('Requests', r.id, { amount: r.amount }); log(me, r.id, 'Amount set to ' + peso(r.amount)); }
       store.update('Requests', r.id, { status: p.approve ? 'approved' : 'declined', decidedBy: me.name, decidedAt: store.now(), decisionNote: note, ownApproval: r.email === me.email ? 'yes' : '' });
       log(me, r.id, p.approve ? 'Approved' : 'Declined', note);
       if (p.approve) tell(whoHas('finance'), 'Approved, for release: ' + r.payee + ', ' + peso(r.amount), ['Approved by ' + me.name + '.'].concat(brief(r)));
-      tell([r.email], (p.approve ? 'Approved: ' : 'Declined: ') + r.id, [p.approve ? 'Your request was approved and is now with Finance.' : 'Your request was declined.'].concat(note ? ['Note: ' + note] : [], brief(r)));
+      tellRequester(r, (p.approve ? 'Approved: ' : 'Declined: ') + r.id, [p.approve ? 'Your request was approved and is now with Finance.' : 'Your request was declined.'].concat(note ? ['Note: ' + note] : [], brief(r)));
       if (!p.approve) store.markSource(r, 'CANCELLED');
       return snapshot(me);
     };
@@ -307,7 +310,7 @@ var IkthusCore = (function () {
         store.update('Requests', r.id, { status: 'released', releasedOn: store.today(), releasedBy: me.name });
         log(me, r.id, 'Released, CV ' + r.cvNo);
         var now = find(r.id); toReport(now); store.markSource(now, 'DISBURSED');
-        tell([r.email], 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' && !r.auto ? ['Please keep your receipts and return them to Finance with any change.'] : []));
+        tellRequester(r, 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' && !r.auto ? ['Please keep your receipts and return them to Finance with any change.'] : []));
       });
       return snapshot(me);
     };
@@ -400,24 +403,35 @@ var IkthusCore = (function () {
     act.importRows = function (me, p) {
       var rows = act.formRows(me).filter(function (f) { return (p.sources || []).indexOf(f.source) >= 0; });
       if (!rows.length) fail('Choose at least one request.');
-      var added = [];
-      rows.forEach(function (f) {
-        var m = clean(f.ministry).toLowerCase(), side = 'Administration', area = 'Miscellaneous', unit = '';
+      bring(rows, me);
+      return snapshot(me);
+    };
+    // New Google Form requests come in by themselves, so people can keep using the form.
+    function fromForm() {
+      var since = store.setting('formSince'), have = {}; if (!since) return 0;
+      store.list('Requests').forEach(function (r) { if (r.source) have[r.source] = 1; });
+      var rows = store.formRows().filter(function (f) { return !have[f.source] && f.sent >= since; }).reverse();
+      if (rows.length) bring(rows, { name: 'Google Form', email: '' });
+      return rows.length;
+    }
+    function bring(rows, who) {
+      var added = rows.map(function (f) {
+        var m = clean(f.ministry).toLowerCase(), side = 'Administration', area = 'Miscellaneous', unit = '', what = clean(f.description, 300), why = clean(f.purpose, 200), center = CENTERS.indexOf(f.center) >= 0 ? f.center : 'N/A';
+        var words = (f.accountType + ' ' + what).toLowerCase();
+        var kind = /snack|refresh|communion|meal|lunch|coffee/.test(what.toLowerCase()) ? 'food' : /^transport/.test(words) ? 'transport' : /^rental/.test(words) ? 'rental' : /^utilit/.test(words) ? 'utilities' : /^benevolent/.test(words) ? 'benevolent' : /^special/.test(words) ? 'event' : /^pastoral/.test(words) ? 'lovegift' : 'supplies';
         [['iswaat', 'iSWAAT'], ['iworship', 'iWORSHIP'], ['itech', 'iTECH'], ['ikids', 'iKIDS']].forEach(function (x) { if (m === x[0]) { side = 'Operation'; area = 'Worship'; unit = x[1]; } });
         if (m === 'missions') { side = 'Operation'; area = 'Evangelism'; unit = 'Mission Admin'; }
         if (m === 'finance') area = 'Ikthus Finance';
         if (m.indexOf('admin') === 0) area = 'Ikthus Admin';
-        var words = (f.accountType + ' ' + f.description).toLowerCase();
-        var kind = /snack|refresh|communion|meal|lunch|coffee/.test(f.description.toLowerCase()) ? 'food' : /^transport/.test(words) ? 'transport' : /^rental/.test(words) ? 'rental' : /^utilit/.test(words) ? 'utilities' : /^benevolent/.test(words) ? 'benevolent' : /^special/.test(words) ? 'event' : /^pastoral/.test(words) ? 'lovegift' : 'supplies';
-        var id = newId();
-        var r = { id: id, createdAt: store.now(), email: clean(f.email).toLowerCase(), submittedBy: f.name + ' (Google Form)', payee: clean(f.name, 80).toUpperCase(), type: TYPES.indexOf(clean(f.type)) >= 0 ? clean(f.type) : TYPES[0],
-          center: CENTERS.indexOf(f.center) >= 0 ? f.center : 'N/A', side: side, area: area, unit: unit, kind: kind, description: clean(f.description, 300) || clean(f.purpose, 300) || '(no description)', amount: String(money(f.amount)),
+        if (side === 'Administration' && kind === 'rental') { area = 'Rentals'; if (/city ?mall|robinson|cinema/.test(words)) { side = 'Operation'; area = 'Worship'; unit = 'Worship Admin'; } }
+        if (why && (what.toLowerCase().indexOf(why.toLowerCase()) < 0)) what = what ? what + ' (' + why + ')' : why;
+        var amount = Number(f.amount), r = { id: newId(), createdAt: store.now(), email: clean(f.email).toLowerCase(), submittedBy: f.name + ' (Google Form)', payee: clean(f.name, 80).toUpperCase(), type: TYPES.indexOf(clean(f.type)) >= 0 ? clean(f.type) : TYPES[0],
+          center: center, side: side, area: area, unit: unit, kind: kind, description: clean(what, 300) || '(no description)', amount: String(amount > 0 ? Math.round(amount * 100) / 100 : 0),
           activityDate: f.activityDate || '', files: '[]', formReceipts: clean(f.receipts, 500), status: 'pending', account: suggestAccount(side, area, kind), fund: 'General Fund', source: f.source };
-        store.insert('Requests', r); log(me, id, 'Brought in from the Google Form'); added.push(r);
+        store.insert('Requests', r); log(who, r.id, 'Brought in from the Google Form'); return r;
       });
-      tell(whoHas('approver'), added.length + ' requests for approval', ['These came from the Google Form.'].concat(added.map(function (r) { return r.payee + ', ' + peso(r.amount) + ': ' + r.description; })));
-      return snapshot(me);
-    };
+      tell(whoHas('approver'), added.length === 1 ? 'For approval: ' + added[0].payee : added.length + ' requests for approval', ['From the Google Form:'].concat(added.map(function (r) { return r.payee + ', ' + (Number(r.amount) ? peso(r.amount) : 'no amount given') + ': ' + r.description; })));
+    }
 
     /* Settings */
     act.settings = function (me) {
@@ -452,7 +466,7 @@ var IkthusCore = (function () {
 
     var READS = ['load', 'history', 'file', 'formRows', 'settings'];
     return {
-      daily: function () { return store.lock(daily); },
+      daily: function () { return store.lock(daily); }, fromForm: function () { return store.lock(fromForm); },
       handle: function (action, payload, token) {
         payload = payload || {};
         if (Object.prototype.hasOwnProperty.call(pub, action)) return store.lock(function () { return pub[action](payload); });

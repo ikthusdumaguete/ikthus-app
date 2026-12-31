@@ -6,6 +6,7 @@
   var by = function (st) { return S.requests.filter(function (r) { return r.status === st; }); };
   var get = function (id) { return S.requests.filter(function (r) { return r.id === id; })[0]; };
   var mine = function () { return S.requests.filter(function (r) { return r.email === S.me.email; }); };
+  var cash = function (r) { return r.amount ? peso(r.amount) : 'No amount yet'; };
   var place = function (r) { return r.area + (r.unit ? ' / ' + r.unit : ''); };
   var tidy = function (a) { return a.replace('Transporation', 'Transportation').replace('Maintenace', 'Maintenance').replace(' | ', ': '); };
   var opts = function (list, now, label) { return list.map(function (v) { return '<option value="' + esc(v) + '"' + (v === now ? ' selected' : '') + '>' + esc(label ? label(v) : v) + '</option>'; }).join(''); };
@@ -28,7 +29,7 @@
   /* Lists */
   function cards(list) {
     return '<div class="list">' + list.map(function (r) {
-      return '<button class="row" data-act="open" data-id="' + r.id + '"><span class="grow"><strong>' + esc(r.description) + '</strong><small>' + esc(r.payee) + ', ' + esc(place(r)) + '</small></span><span class="end"><b>' + peso(r.amount) + '</b>' + chip(r) + '</span></button>';
+      return '<button class="row" data-act="open" data-id="' + r.id + '"><span class="grow"><strong>' + esc(r.description) + '</strong><small>' + esc(r.payee) + ', ' + esc(place(r)) + '</small></span><span class="end"><b>' + cash(r) + '</b>' + chip(r) + '</span></button>';
     }).join('') + '</div>';
   }
   function empty(t, sub) { return '<div class="empty"><h2>' + t + '</h2><p class="soft">' + sub + '</p></div>'; }
@@ -110,8 +111,8 @@
   function approvalsView() {
     var w = by('pending'), all = F.atab === 'all';
     return head('Approvals') + tabs([['pending', 'Waiting', w.length], ['all', 'All requests']], F.atab, 'atab') + (all ? cards(S.requests) : w.length ? '<div class="approve">' + w.slice().reverse().map(function (r) {
-      return '<article class="card"><div class="amt">' + peso(r.amount) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + 
-        '<div class="bar"><button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button><button class="btn link" data-act="open" data-id="' + r.id + '">Details</button></div></article>';
+      return '<article class="card"><div class="amt">' + cash(r) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + 
+        (r.amount ? '' : '<label>Amount to approve (₱)<input inputmode="decimal" id="amt-' + r.id + '" autocomplete="off"></label><p class="note">The form was sent without an amount.</p>') + '<div class="bar"><button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button><button class="btn link" data-act="open" data-id="' + r.id + '">Details</button></div></article>';
     }).join('') + '</div>' : empty('Nothing to approve', 'New requests will appear here, and you will get an email.'));
   }
   function files(r) {
@@ -140,7 +141,7 @@
   function weeks(r) {
     return '<div class="weeks">' + r.weeks.map(function (d) { var l = r.description.indexOf(': ') > 0 ? C.weekLabel(d) : C.md(d); return '<span>' + l + '<button data-act="skipWeek" data-id="' + r.id + '" data-d="' + d + '" aria-label="Skip ' + l + '">×</button></span>'; }).join('') + '<button class="btn link" data-act="addWeek" data-id="' + r.id + '">' + icon('plus') + 'Next week</button></div>';
   }
-  function formLink() { return '<p class="center"><button class="btn link" data-act="formRows">Bring in open requests from the old Google Form</button></p>'; }
+  function formLink() { return '<p class="center"><button class="btn link" data-act="formRows">Bring in older requests from the Google Form</button></p>'; }
   function releasedTable() {
     var q = F.search.toLowerCase(), l = by('released').filter(function (r) { return !q || (r.payee + ' cv ' + r.cvNo + ' ' + r.description + ' ' + r.account + ' ' + r.id).toLowerCase().indexOf(q) >= 0; });
     return l.length ? '<p class="soft">' + many(l.length, 'request') + ', ' + peso(sum(l)) + '</p>' + '<div class="table">' + l.map(function (r) { return '<button class="tr done" data-act="open" data-id="' + r.id + '"><span class="what"><strong>CV ' + esc(r.cvNo) + ', ' + esc(r.payee) + '</strong><small>' + esc(r.description) + '</small></span><b class="num">' + peso(r.amount) + '</b><span class="meta"><small>' + esc(tidy(r.account)) + '</small><small>' + esc(r.fund) + '</small></span><small>' + esc(day(r.releasedOn)) + '</small></button>'; }).join('') + '</div>' : empty('Nothing found', q ? 'Try another name or CV number.' : 'Released requests will be listed here.');
@@ -165,7 +166,7 @@
   function detail(r) {
     var steps = ['pending', 'approved', 'voucher', 'released'], at = steps.indexOf(r.status), fin = I.has('finance') && (r.status === 'approved' || r.status === 'voucher'), own = r.email === S.me.email && r.status === 'pending';
     var row = function (k, v) { return v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : ''; };
-    return '<div class="dhead"><h2>' + peso(r.amount) + '</h2><button class="btn plain" data-act="close">Close</button></div><p class="big">' + esc(r.description) + '</p>' +
+    return '<div class="dhead"><h2>' + cash(r) + '</h2><button class="btn plain" data-act="close">Close</button></div><p class="big">' + esc(r.description) + '</p>' +
       (at < 0 ? '<p>' + chip(r) + (r.decisionNote ? ' ' + esc(r.decisionNote) : '') + '</p>' : '<ol class="track">' + ['Sent', 'Approved', 'Voucher', 'Released'].map(function (s, i) { return '<li class="' + (i <= at ? 'ok' : '') + '">' + s + '</li>'; }).join('') + '</ol>') +
       '<dl>' + row('Request', r.id) + row('For', r.payee) + row('Sent by', r.submittedBy) + row('Under', r.side + ' / ' + place(r)) + row('Type', r.type) + row('Purpose', C.KINDS[r.kind]) + row('Center', r.center) + row('Activity', day(r.activityDate)) + row('CV number', r.cvNo) + (S.me.roles.length ? row('Account', tidy(r.account)) + row('Deduct from', r.fund) : '') + row('Released', r.releasedOn && day(r.releasedOn) + ' by ' + r.releasedBy) + (r.liquidatedAt ? row('Actual expense', peso(r.actual)) + row('Returned', peso(r.returned)) : '') + (I.has('finance') ? row('In report', r.reportNote) : '') + '</dl>' + files(r) + (r.email === S.me.email && at >= 0 && !r.liquidatedAt ? '<div class="files"><button class="btn plain" data-act="more" data-id="' + r.id + '">' + icon('camera') + 'Add receipts</button></div>' : '') +
       '<div class="bar">' + (fin ? '<button class="btn plain" data-act="askEdit" data-id="' + r.id + '">Change details</button>' : '') + (r.cvNo && I.has('finance') && at >= 2 ? '<button class="btn plain" data-act="printOne" data-id="' + r.id + '">' + icon('print') + 'Voucher</button>' : '') + (own || fin ? '<button class="btn danger" data-act="askCancel" data-id="' + r.id + '">Cancel request</button>' : '') + '</div><h3>History</h3><ul class="log" id="log"><li class="soft">Loading…</li></ul>';
@@ -205,7 +206,7 @@
           I.dialog('<div class="dhead"><h2>Receipt</h2><button class="btn plain" data-act="close">Close</button></div>' + (/^image\//.test(f.mime) ? '<img class="receipt" alt="Receipt" src="' + url + '">' : '<p><a class="btn main" target="_blank" rel="noopener" href="' + url + '">Open the PDF</a></p>'), true);
         });
       },
-      approve: function (el) { I.call('decide', { id: el.dataset.id, approve: true }, done('Approved and sent to Finance.')); },
+      approve: function (el) { var x = document.getElementById('amt-' + el.dataset.id); if (x && !x.value.trim()) { x.focus(); return I.toast('Enter the amount to approve.', true); } I.call('decide', { id: el.dataset.id, approve: true, amount: x ? x.value : '' }, done('Approved and sent to Finance.')); },
       askDecline: function (el) { ask('Decline this request?', reason('Reason, which the requester will see'), 'decline', el.dataset.id, 'Decline', true); },
       askCancel: function (el) { ask('Cancel this request?', reason('Reason'), 'cancel', el.dataset.id, 'Cancel request', true); },
       askEdit: function (el) { var r = get(el.dataset.id); ask('Change details', '<label>Description<textarea name="description" rows="3" maxlength="300" required>' + esc(r.description) + '</textarea></label><label>Amount (₱)<input name="amount" inputmode="decimal" required value="' + r.amount + '"></label><label>Reason, if the amount changes<input name="note" maxlength="300"></label><p class="note">A higher amount goes back to the approver first.</p>', 'edit', r.id, 'Save changes'); },
@@ -215,7 +216,7 @@
       askRelease: function () { var l = picked().map(get); ask('Release ' + many(l.length, 'voucher') + '?', '<p class="big">' + peso(sum(l)) + '</p><p>Confirm that the cash was handed over. The app will add ' + (l.length === 1 ? 'it' : 'them') + ' to the financial report and tell the ' + (l.length === 1 ? 'requester.' : 'requesters.') + '</p>', 'release', '', 'Yes, released'); },
       askSettle: function (el) { var r = get(el.dataset.id); ask('Settle receipts', '<p>' + esc(r.payee) + ' received ' + peso(r.amount) + ' under CV ' + esc(r.cvNo) + '.</p>' + (r.files.length ? '' : '<p class="soft">No receipt photos were sent in the app.</p>') + '<label>Total of the receipts (₱)<input name="actual" inputmode="decimal" required></label><p class="note">The app works out the change to be returned.</p>', 'settle', r.id, 'Save'); },
       retry: function () { I.call('retryReport', {}, function () { I.render(); var n = by('released').filter(function (r) { return r.report !== 'yes'; }); I.toast(n.length ? n[0].reportNote : 'All released requests are in the report.', !!n.length); }); },
-      formRows: function () { I.call('formRows', {}, function (l) { if (!l.length) return I.toast('There are no open requests in the Google Form list.'); I.dialog('<form data-form="import"><h2>Open Google Form requests</h2><p class="soft">Choose the ones to send for approval.</p><div class="imports">' + l.map(function (f) { return '<label><input type="checkbox" name="s" value="' + esc(f.source) + '"><span><b>' + esc(f.name) + ', ' + peso(f.amount) + '</b><small>' + esc(f.description) + (f.submitted ? '. Sent ' + esc(f.submitted) : '') + '</small></span></label>'; }).join('') + '</div><div class="bar"><button class="btn main">Send for approval</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }); }
+      formRows: function () { I.call('formRows', {}, function (l) { if (!l.length) return I.toast('There are no open requests in the Google Form list.'); I.dialog('<form data-form="import"><h2>Open Google Form requests</h2><p class="soft">Choose the ones to send for approval.</p><div class="imports">' + l.map(function (f) { return '<label><input type="checkbox" name="s" value="' + esc(f.source) + '"><span><b>' + esc(f.name) + ', ' + cash({ amount: Number(f.amount) }) + '</b><small>' + esc(f.description) + (f.submitted ? '. Sent ' + esc(f.submitted) : '') + '</small></span></label>'; }).join('') + '</div><div class="bar"><button class="btn main">Send for approval</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }); }
     },
     changes: {
       area: function (el) { var d = F.draft; d.area = el.value; d.unit = d.kind = ''; I.render(); var u = document.querySelector('[name=unit]'); (u || document.querySelector('[name=area]')).focus(); },
