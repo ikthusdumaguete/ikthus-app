@@ -1,0 +1,1 @@
+{ "name": "ikthus-app", "private": true, "scripts": { "test": "node --test tests/core.test.cjs tests/google.test.cjs", "build": "node tools/build.mjs" } }

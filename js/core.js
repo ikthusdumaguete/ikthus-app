@@ -1,0 +1,375 @@
+/* Ikthus app: finance requisition rules.
+   Shared by the Google backend (backend/Code.gs) and the in-browser demo, so both behave the same. */
+var IkthusCore = (function () {
+  'use strict';
+
+  var ORG = {
+    Operation: [
+      { area: 'Worship', purpose: 'Magnification', units: ['Worship Admin', 'iWORSHIP', 'iTECH', 'iSWAAT', 'iKIDS'] },
+      { area: 'Fellowship', purpose: 'Membership', units: ['Membership Admin', 'Water Baptism', 'Membership Activity'] },
+      { area: 'Discipleship', purpose: 'Maturity', units: ['Maturity Admin', 'PDL Journey', 'PDC - LAMP Classes', 'dLIFE / dGROUP', 'iTIM', 'Inner Healing', 'Ikthus Way'] },
+      { area: 'Ministry', purpose: 'Ministry', units: ['Ministry Admin', 'iNGEN', 'iYUPPIES', 'iCOUPLES', 'iBUSINESS', 'iLEGAL', 'iXFITS'] },
+      { area: 'Evangelism', purpose: 'Mission', units: ['Mission Admin', 'Outreach', 'Evangelism Training', 'MC Training'] }
+    ],
+    Administration: ['Board', 'Elders Team', 'Ikthus Admin', 'Ikthus Finance', 'Rentals', 'Maintenance', 'Miscellaneous', 'Benevolent', 'Transportation']
+      .map(function (a) { return { area: a, purpose: '', units: [] }; })
+  };
+
+  // Spelled exactly as in the dropdown of the monthly financial report (typos included), so the report accepts them.
+  var ACCOUNTS = [
+    'Worship | Rental Expense', 'Worship | Subsistence Expenses', 'Worship | Supplies and Material Expenses',
+    'Missional | Subsistence Expenses', 'Missional | Supplies and Material Expenses', 'Missional | Transporation Expenses', 'Missional | Special Offering',
+    'Ministry | Subsistence Expenses', 'Ministry | Supplies and Material Expenses', 'Ministry | Uniform Expense', 'Ministry | Transporation Expenses',
+    'General | Rental Expense', 'General | Subsistence Expenses', 'General | Other Supplies Maintenance Expense', 'General | Utilities Expense',
+    'General | Transportation Expenses', 'General | Vehicle Repairs and Maintenace',
+    'Personnel | Love Gift Expense', 'Personnel | Other Personnel Expense', 'Personnel | Rental Allowance',
+    'Discipleship | Subsistence Expenses', 'Discipleship | Supplies and Material Expenses', 'Discipleship | Transporation Expenses',
+    'Charitable Expenses', 'Transfers', 'Meetings', 'Special Events'
+  ];
+
+  var FUNDS = ['General Fund', 'Rob Rental', 'City Mall Rental', 'Missions', 'Reserves', 'Youth Fund', 'iWorship South', 'Ikthus Ball',
+    'iKids Ministry/ Kofinos Haven', 'Church Equipments', 'Market Place', 'Youth Fund/ Kofinos North', 'iWorship North', 'BDO Bank Account'];
+
+  var CENTERS = ['Ikthus North (Citymall)', 'Ikthus South (Robinsons)', 'Ikthus Center (Marketplace)', 'N/A'];
+  var TYPES = ['Cash Advance', 'Reimbursement'];
+
+  var KINDS = {
+    food: 'Food and refreshments', supplies: 'Supplies and materials', transport: 'Transportation or gas', rental: 'Rental',
+    utilities: 'Utilities (electric, CUSA)', repairs: 'Repairs and equipment', vehicle: 'Vehicle repair', lovegift: 'Love gift or allowance',
+    housing: 'Housing allowance', uniform: 'Uniform', event: 'Special event', offering: 'Special offering or pledge', benevolent: 'Help for a person or family', other: 'Something else'
+  };
+
+  function kindsFor(side, area) {
+    if (side === 'Operation') {
+      var k = ['food', 'supplies', 'transport', 'rental', 'repairs', 'event', 'lovegift'];
+      if (area === 'Ministry') k.push('uniform');
+      if (area === 'Evangelism') k.push('offering');
+      return k.concat('other');
+    }
+    return {
+      Rentals: ['rental', 'utilities'], Maintenance: ['repairs', 'supplies', 'vehicle', 'utilities', 'other'],
+      Benevolent: ['benevolent'], Transportation: ['transport', 'vehicle'],
+      Board: ['food', 'supplies', 'transport', 'other'], 'Elders Team': ['food', 'supplies', 'transport', 'lovegift', 'other']
+    }[area] || ['supplies', 'food', 'utilities', 'lovegift', 'housing', 'transport', 'repairs', 'event', 'other'];
+  }
+
+  function suggestAccount(side, area, kind) {
+    if (kind === 'lovegift') return 'Personnel | Love Gift Expense';
+    if (kind === 'housing') return 'Personnel | Rental Allowance';
+    if (kind === 'event') return 'Special Events';
+    if (kind === 'utilities') return 'General | Utilities Expense';
+    if (kind === 'vehicle') return 'General | Vehicle Repairs and Maintenace';
+    if (kind === 'benevolent') return 'Charitable Expenses';
+    if (side === 'Operation') {
+      // The reports have no Fellowship account; the approved chart puts baptism and membership classes under Discipleship.
+      var p = { Worship: 'Worship', Fellowship: 'Discipleship', Discipleship: 'Discipleship', Ministry: 'Ministry', Evangelism: 'Missional' }[area];
+      if (kind === 'food') return p + ' | Subsistence Expenses';
+      if (kind === 'transport') return p === 'Worship' ? 'General | Transportation Expenses' : p + ' | Transporation Expenses';
+      if (kind === 'rental') return p === 'Worship' ? 'Worship | Rental Expense' : 'General | Rental Expense';
+      if (kind === 'uniform') return 'Ministry | Uniform Expense';
+      if (kind === 'offering') return 'Missional | Special Offering';
+      return p + ' | Supplies and Material Expenses';
+    }
+    if (kind === 'rental') return 'General | Rental Expense';
+    if (kind === 'transport') return 'General | Transportation Expenses';
+    if (kind === 'food') return area === 'Board' || area === 'Elders Team' ? 'Meetings' : 'General | Subsistence Expenses';
+    return 'General | Other Supplies Maintenance Expense';
+  }
+
+  var STATUS = { pending: 'Waiting for approval', approved: 'With Finance', voucher: 'Voucher ready', released: 'Released', declined: 'Declined', cancelled: 'Cancelled' };
+  var ROLES = ['approver', 'finance', 'admin'];
+  var EDITABLE_SETTINGS = ['preparedBy', 'preparedTitle', 'requestsSheet', 'nextCvYear', 'nextCv'];
+  var MAX_FILE = 5 * 1024 * 1024;
+
+  function fail(msg) { var e = new Error(msg); e.friendly = true; throw e; }
+  function clean(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, max || 200); }
+  function money(v) {
+    var n = Number(String(v == null ? '' : v).replace(/[,\s₱]/g, ''));
+    if (!isFinite(n) || n <= 0) fail('Enter an amount greater than zero.');
+    if (n > 10000000) fail('That amount looks too large. Please check it.');
+    return Math.round(n * 100) / 100;
+  }
+  function peso(n) { return 'PHP ' + Number(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function emailOf(v) { var e = clean(v, 120).toLowerCase(); if (!/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(e)) fail('Enter a valid email address.'); return e; }
+
+  function create(store) {
+    var pub = {}, act = {};
+
+    function rolesOf(email) {
+      var p = store.list('People').filter(function (x) { return x.email === email; })[0];
+      return p ? String(p.roles || '').split(',').filter(Boolean) : [];
+    }
+    function person(email) { return store.list('People').filter(function (x) { return x.email === email; })[0]; }
+    function whoHas(role) {
+      return store.list('People').filter(function (p) { return String(p.roles || '').split(',').indexOf(role) >= 0; }).map(function (p) { return p.email; });
+    }
+    function need(me, role) { if (me.roles.indexOf(role) < 0) fail('Your account is not allowed to do this.'); }
+    function find(id) { var r = store.list('Requests').filter(function (x) { return x.id === id; })[0]; if (!r) fail('That request was not found.'); return r; }
+    function log(me, id, action, note) { store.insert('Log', { id: store.uid(), requestId: id, at: store.now(), who: me.name, email: me.email, action: action, note: note || '' }); }
+    function tell(to, subject, lines) {
+      var seen = {}; to = to.filter(function (e) { return e && !seen[e] && (seen[e] = 1); });
+      if (to.length) store.mail(to, subject, lines);
+    }
+    function brief(r) { return [r.payee + ' requests ' + peso(r.amount), r.type + ' for ' + r.area + (r.unit ? ' / ' + r.unit : ''), r.description]; }
+    function sees(me, r) { return r.email === me.email || me.roles.length > 0; }
+    function view(r) {
+      var o = {}; Object.keys(r).forEach(function (k) { o[k] = r[k]; });
+      ['amount', 'actual', 'returned'].forEach(function (k) { o[k] = o[k] === '' || o[k] == null ? null : Number(o[k]); });
+      try { o.files = JSON.parse(r.files || '[]'); } catch (e) { o.files = []; }
+      return o;
+    }
+    function snapshot(me) {
+      return {
+        me: me, today: store.today(),
+        requests: store.list('Requests').filter(function (r) { return sees(me, r); }).map(view).reverse(),
+        settings: { preparedBy: store.setting('preparedBy') || '', preparedTitle: store.setting('preparedTitle') || 'Finance Officer' }
+      };
+    }
+    function nextCv(year) {
+      var used = store.list('Requests').filter(function (r) { return r.cvNo && String(r.cvYear) === String(year); }).map(function (r) { return Number(r.cvNo); });
+      var start = String(store.setting('nextCvYear')) === String(year) ? Number(store.setting('nextCv')) || 1 : 1;
+      return Math.max.apply(null, [start].concat(used.map(function (n) { return n + 1; })));
+    }
+
+    /* Signing in */
+    pub.requestCode = function (p) {
+      var email = emailOf(p.email), key = 'tries_' + email, sent = Number(store.cacheGet(key) || 0);
+      if (sent >= 5) fail('Too many codes were sent to this email. Please try again in an hour.');
+      store.cachePut(key, String(sent + 1), 3600);
+      var code = store.code();
+      store.cachePut('code_' + email, JSON.stringify({ h: store.hash(code + email), n: 0 }), 600);
+      store.sendCode(email, code);
+      var known = person(email);
+      return { email: email, needsName: !known };
+    };
+    pub.signIn = function (p) {
+      var email = emailOf(p.email), raw = store.cacheGet('code_' + email);
+      if (!raw) fail('That code has expired. Please ask for a new one.');
+      var c = JSON.parse(raw);
+      if (c.n >= 5) fail('Too many wrong tries. Please ask for a new code.');
+      if (c.h !== store.hash(clean(p.code, 10) + email)) { c.n++; store.cachePut('code_' + email, JSON.stringify(c), 600); fail('That code is not correct.'); }
+      var known = person(email);
+      if (!known) {
+        var name = clean(p.name, 80); if (!name) fail('Please enter your full name.');
+        store.insert('People', { id: store.uid(), email: email, name: name, roles: '', createdAt: store.now() });
+      }
+      store.cacheRemove('code_' + email);
+      var token = store.token();
+      store.insert('Sessions', { id: store.hash(token), email: email, expires: String(store.time() + 30 * 864e5) });
+      return { token: token };
+    };
+    function authenticate(token) {
+      var s = token && store.list('Sessions').filter(function (x) { return x.id === store.hash(token); })[0];
+      if (!s || Number(s.expires) < store.time()) { var e = new Error('Please sign in again.'); e.friendly = true; e.signIn = true; throw e; }
+      var p = person(s.email); if (!p) fail('Your account is no longer active.');
+      return { email: p.email, name: p.name, roles: rolesOf(p.email) };
+    }
+    act.signOut = function (me, p, token) { store.remove('Sessions', store.hash(token)); return {}; };
+    act.load = function (me) { return snapshot(me); };
+
+    /* Requesting */
+    act.submit = function (me, p) {
+      var side = p.side, group = (ORG[side] || []).filter(function (g) { return g.area === p.area; })[0];
+      if (!group) fail('Choose where this request belongs.');
+      if (group.units.length && group.units.indexOf(p.unit) < 0) fail('Choose the team under ' + group.area + '.');
+      if (TYPES.indexOf(p.type) < 0) fail('Choose cash advance or reimbursement.');
+      if (CENTERS.indexOf(p.center) < 0) fail('Choose a worship center.');
+      if (kindsFor(side, p.area).indexOf(p.kind) < 0) fail('Choose what the money is for.');
+      var description = clean(p.description, 300); if (!description) fail('Describe the request.');
+      var payee = clean(p.payee, 80); if (!payee) fail('Enter the name for the voucher.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(p.activityDate || '')) fail('Choose the date of the activity.');
+      var amount = money(p.amount), uploads = (p.files || []).slice(0, 5);
+      if (p.type === 'Reimbursement' && !uploads.length) fail('Attach a photo of the receipt for a reimbursement.');
+      uploads.forEach(function (f) {
+        if (!/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.mime)) fail('Receipts must be photos or PDF files.');
+        if (String(f.data).length * 0.75 > MAX_FILE) fail('Each receipt must be smaller than 5 MB.');
+      });
+      var year = store.today().slice(0, 4);
+      var count = store.list('Requests').filter(function (r) { return r.id.indexOf('REQ-' + year) === 0; }).length + 1;
+      var id = 'REQ-' + year + '-' + ('000' + count).slice(-4);
+      var files = uploads.map(function (f) { return store.saveFile({ name: id + ' ' + clean(f.name, 80), mime: f.mime, data: f.data }); });
+      var r = {
+        id: id, createdAt: store.now(), email: me.email, submittedBy: me.name, payee: payee.toUpperCase(), type: p.type, center: p.center,
+        side: side, area: group.area, unit: group.units.length ? p.unit : '', kind: p.kind, description: description, amount: String(amount),
+        activityDate: p.activityDate, files: JSON.stringify(files), status: 'pending', account: suggestAccount(side, group.area, p.kind), fund: 'General Fund'
+      };
+      store.insert('Requests', r);
+      log(me, id, 'Submitted');
+      tell(whoHas('approver'), 'For approval: ' + r.payee + ', ' + peso(amount), ['A new request needs your approval.'].concat(brief(r)));
+      return snapshot(me);
+    };
+    act.cancel = function (me, p) {
+      var r = find(p.id), own = r.email === me.email && r.status === 'pending', fin = me.roles.indexOf('finance') >= 0 && ['approved', 'voucher'].indexOf(r.status) >= 0;
+      if (!own && !fin) fail('This request can no longer be cancelled here.');
+      var note = clean(p.note, 300); if (fin && !own && !note) fail('Give a reason for cancelling.');
+      store.update('Requests', r.id, { status: 'cancelled' });
+      log(me, r.id, 'Cancelled', note);
+      if (!own) tell([r.email], 'Cancelled: ' + r.id, ['Finance cancelled your request.', 'Reason: ' + note].concat(brief(r)));
+      store.markSource(r, 'CANCELLED');
+      return snapshot(me);
+    };
+
+    /* Approving */
+    act.decide = function (me, p) {
+      need(me, 'approver');
+      var r = find(p.id); if (r.status !== 'pending') fail('This request was already decided.');
+      var note = clean(p.note, 300); if (!p.approve && !note) fail('Give a reason so the requester knows what to fix.');
+      store.update('Requests', r.id, { status: p.approve ? 'approved' : 'declined', decidedBy: me.name, decidedAt: store.now(), decisionNote: note, ownApproval: r.email === me.email ? 'yes' : '' });
+      log(me, r.id, p.approve ? 'Approved' : 'Declined', note);
+      if (p.approve) tell(whoHas('finance'), 'Approved, for release: ' + r.payee + ', ' + peso(r.amount), ['Approved by ' + me.name + '.'].concat(brief(r)));
+      tell([r.email], (p.approve ? 'Approved: ' : 'Declined: ') + r.id, [p.approve ? 'Your request was approved and is now with Finance.' : 'Your request was declined.'].concat(note ? ['Note: ' + note] : [], brief(r)));
+      if (!p.approve) store.markSource(r, 'CANCELLED');
+      return snapshot(me);
+    };
+
+    /* Finance */
+    act.edit = function (me, p) {
+      need(me, 'finance');
+      var r = find(p.id); if (['approved', 'voucher'].indexOf(r.status) < 0) fail('Only requests waiting for release can be changed.');
+      var c = {}, notes = [];
+      if (p.account != null) { if (ACCOUNTS.indexOf(p.account) < 0) fail('Choose an account from the list.'); c.account = p.account; }
+      if (p.fund != null) { if (FUNDS.indexOf(p.fund) < 0) fail('Choose a fund from the list.'); c.fund = p.fund; }
+      if (p.description != null) { c.description = clean(p.description, 300); if (!c.description) fail('Describe the request.'); }
+      if (p.amount != null) c.amount = String(money(p.amount));
+      Object.keys(c).forEach(function (k) { if (String(r[k]) !== c[k]) notes.push(k + ': ' + r[k] + ' to ' + c[k]); else delete c[k]; });
+      if (!notes.length) return snapshot(me);
+      var raised = c.amount && Number(c.amount) > Number(r.amount);
+      if (c.amount && !clean(p.note, 300)) fail('Say why the amount changed.');
+      if (raised) c.status = 'pending';
+      store.update('Requests', r.id, c);
+      log(me, r.id, raised ? 'Amount raised, sent back for approval' : 'Changed by Finance', notes.join('; ') + (p.note ? ' (' + clean(p.note, 300) + ')' : ''));
+      if (raised) tell(whoHas('approver'), 'Approval needed again: ' + r.payee, ['Finance raised the amount from ' + peso(r.amount) + ' to ' + peso(c.amount) + '.', 'Reason: ' + clean(p.note, 300), r.description]);
+      return snapshot(me);
+    };
+    act.makeVouchers = function (me, p) {
+      need(me, 'finance');
+      var ids = p.ids || [], today = store.today(), year = today.slice(0, 4);
+      if (!ids.length) fail('Choose at least one request.');
+      var rows = ids.map(find);
+      rows.forEach(function (r) { if (r.status !== 'approved') fail(r.id + ' is not waiting for a voucher.'); });
+      rows.forEach(function (r) {
+        var c = { status: 'voucher' };
+        if (!r.cvNo) { c.cvNo = String(nextCv(year)); c.cvYear = year; c.cvDate = today; }
+        store.update('Requests', r.id, c);
+        log(me, r.id, 'Voucher CV ' + (r.cvNo || c.cvNo) + ' prepared');
+      });
+      return snapshot(me);
+    };
+    function toReport(r) {
+      var res;
+      try { res = store.writeReport({ date: r.releasedOn, cv: r.cvNo, account: r.account, description: r.description, amount: Number(r.amount), fund: r.fund }); }
+      catch (e) { res = { ok: false, message: e.message }; }
+      store.update('Requests', r.id, { report: res.ok ? 'yes' : 'no', reportNote: clean(res.message, 200) });
+      return res.ok;
+    }
+    act.release = function (me, p) {
+      need(me, 'finance');
+      var rows = (p.ids || []).map(find);
+      if (!rows.length) fail('Choose at least one voucher.');
+      rows.forEach(function (r) { if (r.status !== 'voucher') fail(r.id + ' has no voucher yet, or was already released.'); });
+      rows.forEach(function (r) {
+        store.update('Requests', r.id, { status: 'released', releasedOn: store.today(), releasedBy: me.name });
+        log(me, r.id, 'Released, CV ' + r.cvNo);
+        var now = find(r.id); toReport(now); store.markSource(now, 'DISBURSED');
+        tell([r.email], 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' ? ['Please keep your receipts and return them to Finance with any change.'] : []));
+      });
+      return snapshot(me);
+    };
+    act.retryReport = function (me) {
+      need(me, 'finance');
+      store.list('Requests').filter(function (r) { return r.status === 'released' && r.report !== 'yes'; }).forEach(toReport);
+      return snapshot(me);
+    };
+    act.liquidate = function (me, p) {
+      need(me, 'finance');
+      var r = find(p.id); if (r.status !== 'released' || r.type !== 'Cash Advance') fail('Only a released cash advance can be closed.');
+      var actual = Number(String(p.actual).replace(/,/g, '')); if (String(p.actual).trim() === '' || !isFinite(actual) || actual < 0) fail('Enter the total of the receipts.');
+      actual = Math.round(actual * 100) / 100;
+      store.update('Requests', r.id, { actual: String(actual), returned: String(Math.max(0, Math.round((Number(r.amount) - actual) * 100) / 100)), liquidatedAt: store.now() });
+      log(me, r.id, 'Receipts settled', 'Actual expense ' + peso(actual));
+      store.markSource(find(r.id), 'LIQUIDATED');
+      return snapshot(me);
+    };
+
+    /* Details */
+    act.history = function (me, p) { if (!sees(me, find(p.id))) fail('You cannot open this request.'); return store.list('Log').filter(function (l) { return l.requestId === p.id; }); };
+    act.file = function (me, p) {
+      var r = find(p.id); if (!sees(me, r)) fail('You cannot open this request.');
+      if (!view(r).files.some(function (f) { return f.id === p.fileId; })) fail('That file was not found.');
+      return store.readFile(p.fileId);
+    };
+
+    /* Open rows from the old Google Form */
+    act.formRows = function (me) {
+      need(me, 'finance');
+      var have = {}; store.list('Requests').forEach(function (r) { if (r.source) have[r.source] = 1; });
+      return store.formRows().filter(function (f) { return !have[f.source]; });
+    };
+    act.importRows = function (me, p) {
+      var rows = act.formRows(me).filter(function (f) { return (p.sources || []).indexOf(f.source) >= 0; });
+      if (!rows.length) fail('Choose at least one request.');
+      var year = store.today().slice(0, 4), added = [];
+      rows.forEach(function (f) {
+        var m = clean(f.ministry).toLowerCase(), side = 'Administration', area = 'Miscellaneous', unit = '';
+        [['iswaat', 'iSWAAT'], ['iworship', 'iWORSHIP'], ['itech', 'iTECH'], ['ikids', 'iKIDS']].forEach(function (x) { if (m === x[0]) { side = 'Operation'; area = 'Worship'; unit = x[1]; } });
+        if (m === 'missions') { side = 'Operation'; area = 'Evangelism'; unit = 'Mission Admin'; }
+        if (m === 'finance') area = 'Ikthus Finance';
+        if (m.indexOf('admin') === 0) area = 'Ikthus Admin';
+        var words = (f.accountType + ' ' + f.description).toLowerCase();
+        var kind = /snack|refresh|communion|meal|lunch|coffee/.test(f.description.toLowerCase()) ? 'food' : /^transport/.test(words) ? 'transport' : /^rental/.test(words) ? 'rental' : /^utilit/.test(words) ? 'utilities' : /^benevolent/.test(words) ? 'benevolent' : /^special/.test(words) ? 'event' : /^pastoral/.test(words) ? 'lovegift' : 'supplies';
+        var count = store.list('Requests').filter(function (r) { return r.id.indexOf('REQ-' + year) === 0; }).length + 1, id = 'REQ-' + year + '-' + ('000' + count).slice(-4);
+        var r = { id: id, createdAt: store.now(), email: clean(f.email).toLowerCase(), submittedBy: f.name + ' (Google Form)', payee: clean(f.name, 80).toUpperCase(), type: TYPES.indexOf(clean(f.type)) >= 0 ? clean(f.type) : TYPES[0],
+          center: CENTERS.indexOf(f.center) >= 0 ? f.center : 'N/A', side: side, area: area, unit: unit, kind: kind, description: clean(f.description, 300) || clean(f.purpose, 300) || '(no description)', amount: String(money(f.amount)),
+          activityDate: f.activityDate || '', files: '[]', formReceipts: clean(f.receipts, 500), status: 'pending', account: suggestAccount(side, area, kind), fund: 'General Fund', source: f.source };
+        store.insert('Requests', r); log(me, id, 'Brought in from the Google Form'); added.push(r);
+      });
+      tell(whoHas('approver'), added.length + ' requests for approval', ['These came from the Google Form.'].concat(added.map(function (r) { return r.payee + ', ' + peso(r.amount) + ': ' + r.description; })));
+      return snapshot(me);
+    };
+
+    /* Settings */
+    act.settings = function (me) {
+      need(me, 'admin');
+      var s = {}, y = store.today().slice(0, 4);
+      EDITABLE_SETTINGS.forEach(function (k) { s[k] = store.setting(k) || ''; });
+      s.nextCvYear = y; s.nextCv = nextCv(y);
+      return { settings: s, people: store.list('People').map(function (p) { return { email: p.email, name: p.name, roles: String(p.roles || '').split(',').filter(Boolean) }; }) };
+    };
+    act.saveSettings = function (me, p) {
+      need(me, 'admin');
+      if (p.nextCv != null) {
+        var y = store.today().slice(0, 4), n = Number(p.nextCv);
+        if (!(n >= 1) || n % 1) fail('The next CV number must be a whole number.');
+        store.setSetting('nextCvYear', y); store.setSetting('nextCv', String(n));
+        if (nextCv(y) !== n) fail('CV ' + (nextCv(y) - 1) + ' is already used, so the next number is ' + nextCv(y) + '.');
+      }
+      ['preparedBy', 'preparedTitle', 'requestsSheet'].forEach(function (k) { if (p[k] != null) store.setSetting(k, clean(p[k], 300)); });
+      return act.settings(me);
+    };
+    act.savePerson = function (me, p) {
+      need(me, 'admin');
+      var email = emailOf(p.email), name = clean(p.name, 80), roles = ROLES.filter(function (r) { return (p.roles || []).indexOf(r) >= 0; });
+      if (!name) fail('Enter the person\'s name.');
+      if (email === me.email && roles.indexOf('admin') < 0) fail('You cannot remove your own admin access. Ask another admin.');
+      var known = person(email);
+      if (known) store.update('People', known.id, { name: name, roles: roles.join(',') });
+      else store.insert('People', { id: store.uid(), email: email, name: name, roles: roles.join(','), createdAt: store.now() });
+      log(me, '', 'Access changed', email + ': ' + (roles.join(', ') || 'requester'));
+      return act.settings(me);
+    };
+
+    var READS = ['load', 'history', 'file', 'formRows', 'settings'];
+    return {
+      handle: function (action, payload, token) {
+        payload = payload || {};
+        if (Object.prototype.hasOwnProperty.call(pub, action)) return store.lock(function () { return pub[action](payload); });
+        if (!Object.prototype.hasOwnProperty.call(act, action)) fail('Unknown action.');
+        var run = function () { return act[action](authenticate(token), payload, token); };
+        return READS.indexOf(action) >= 0 ? run() : store.lock(run);
+      }
+    };
+  }
+
+  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, suggestAccount: suggestAccount };
+})();
+if (typeof module !== 'undefined') module.exports = IkthusCore;

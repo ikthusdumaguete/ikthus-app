@@ -1,0 +1,59 @@
+/* Runs the generated Code.gs against small stand-ins for Google's services. */
+const test = require('node:test'), A = require('node:assert'), fs = require('fs'), vm = require('vm'), crypto = require('crypto');
+function google() {
+  let n = 0; const files = {}, props = {}, cache = {}, mails = [];
+  class Sheet {
+    constructor(name, ss) { this.name = name; this.ss = ss; this.d = []; this.fx = {}; this.rules = {}; this.hidden = false; this.touched = []; }
+    cell(r, c) { return (this.d[r - 1] || [])[c - 1] ?? ''; }
+    set(r, c, v) { while (this.d.length < r) this.d.push([]); this.d[r - 1][c - 1] = v; }
+    getName() { return this.name; } getParent() { return this.ss; } isSheetHidden() { return this.hidden; } setFrozenRows() {} insertRowsAfter() {} getMaxRows() { return 1000; }
+    getLastRow() { let i = this.d.length; while (i && !this.d[i - 1].some(x => x !== '' && x != null)) i--; return i; } getLastColumn() { return Math.max(0, ...this.d.map(r => r.length)); }
+    deleteRow(r) { this.d.splice(r - 1, 1); }
+    getRange(r, c, h = 1, w = 1) {
+      const s = this, each = f => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => f(r + i, c + j))), show = v => v instanceof Date ? v.toLocaleDateString('en-US') : String(v);
+      const R = { setNumberFormat: () => R, setFontWeight: () => R, getValues: () => each((a, b) => s.cell(a, b)), getDisplayValues: () => each((a, b) => show(s.cell(a, b))), getFormulas: () => each((a, b) => s.fx[a + ',' + b] || ''),
+        setValues: v => { A.equal(v.length, h); A.equal(v[0].length, w); v.forEach((row, i) => row.forEach((x, j) => s.set(r + i, c + j, x))); return R; },
+        setValue: v => { const rule = s.rules[c]; if (rule && !rule.includes(v)) throw new Error('violates the data validation rules'); s.set(r, c, v); s.touched.push([r, c]); return R; }, clearContent: () => s.set(r, c, ''),
+        getDataValidation: () => s.rules[c] ? { getCriteriaType: () => 'LIST', getCriteriaValues: () => [s.rules[c]] } : null };
+      return R;
+    }
+  }
+  class Book { constructor(name) { this.id = 'spreadsheet-id-number-' + String(++n).padStart(12, '0'); this.name = name; this.sheets = [new Sheet('Sheet1', this)]; this.at = n; files[this.id] = this; } getId() { return this.id; } getUrl() { return 'https://docs.google.com/spreadsheets/d/' + this.id + '/edit'; } getSheets() { return this.sheets; } getSheetByName(x) { return this.sheets.find(s => s.name === x) || null; } insertSheet(x) { const s = new Sheet(x, this); this.sheets.push(s); return s; } deleteSheet(s) { this.sheets = this.sheets.filter(x => x !== s); } getSpreadsheetTimeZone() { return 'Asia/Manila'; } getLastUpdated() { return this.at; } }
+  const g = { console, Session: { getEffectiveUser: () => ({ getEmail: () => 'Owner@x.co' }) }, PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) }, CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) }, LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    SpreadsheetApp: { create: x => new Book(x), openById: id => files[id], flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' } }, MailApp: { getRemainingDailyQuota: () => 90, sendEmail: m => mails.push(m) },
+    DriveApp: { createFolder: () => ({ getId: () => 'folder' }), searchFiles: q => { const l = Object.values(files).filter(f => q.includes('"' + f.name + '"')); return { hasNext: () => l.length > 0, next: () => l.shift() }; } },
+    ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ t, setMimeType() { return this; } }) },
+    Utilities: { getUuid: () => crypto.randomUUID(), DigestAlgorithm: {}, computeDigest: (_, s) => crypto.createHash('sha256').update(s).digest(), base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), formatDate: (d, tz, f) => new Date(d.getTime() + 8 * 36e5).toISOString().slice(0, 10), parseDate: s => new Date(s + 'T00:00:00+08:00') } };
+  vm.createContext(g); vm.runInContext(fs.readFileSync(__dirname + '/../backend/Code.gs', 'utf8'), g);
+  const post = (action, payload, token) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ action, payload, token }) } }).t);
+  const signIn = (email, name) => { post('requestCode', { email }); return post('signIn', { email, name, code: mails.at(-1).subject.slice(0, 6) }).data.token; };
+  return { g, files, mails, post, signIn, Book, book: x => Object.values(files).find(f => f.name === x) };
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function report(w, rows = 4) {
+  const today = w.g.Utilities.formatDate(new Date()), b = new w.Book(MONTHS[+today.slice(5, 7) - 1] + ' ' + today.slice(0, 4) + ' Financial Report'), s = b.sheets[0];
+  s.set(18, 6, '100'); s.fx['18,6'] = '=SUM(F4:F17)'; ['DATE', 'CV Numbers', 'ACCOUNT', 'DESCRIPTION', '', 'AMOUNT', 'DESIGNATED FUNDS'].forEach((x, i) => s.set(21, i + 1, x));
+  s.set(22, 2, '300'); s.set(22, 4, 'Earlier'); s.set(22, 6, '50'); for (let r = 22; r < 22 + rows; r++) s.set(r, 7, 'General Fund'); s.set(22 + rows, 6, '50'); s.fx[22 + rows + ',6'] = '=SUM(F22:F57)';
+  s.rules[3] = w.g.IkthusCore.ACCOUNTS.map(a => a === 'Missional | Special Offering' ? a + ' ' : a); s.rules[7] = w.g.IkthusCore.FUNDS; return s;
+}
+const REQ = { side: 'Operation', area: 'Evangelism', unit: 'Outreach', kind: 'offering', type: 'Cash Advance', center: 'N/A', payee: 'Ana', description: '=1+1 pledge', amount: '3000', activityDate: '2026-12-31' };
+test('the whole process works through the Google backend', () => {
+  const w = google(); w.g.setup(); w.g.setup(); const s = report(w), own = w.signIn('owner@x.co');
+  A.equal(w.post('savePerson', { email: 'lead@x.co', name: 'Lead', roles: ['approver'] }, own).ok, true); const lead = w.signIn('lead@x.co'), ana = w.signIn('ana@x.co', 'Ana');
+  const id = w.post('submit', REQ, ana).data.requests[0].id; A.equal(w.mails.at(-1).to, 'lead@x.co'); A.equal(w.post('decide', { id, approve: true }, ana).ok, false);
+  A.ok(w.post('decide', { id, approve: true }, lead).ok); w.post('makeVouchers', { ids: [id] }, own); const r = w.post('release', { ids: [id] }, own).data.requests[0];
+  A.equal(r.status, 'released'); A.equal(r.report, 'yes', r.reportNote); A.equal(s.cell(23, 2), Number(r.cvNo)); A.equal(s.cell(23, 3), 'Missional | Special Offering '); A.equal(s.cell(23, 4), "'=1+1 pledge"); A.equal(s.cell(23, 6), 3000); A.equal(s.cell(23, 7), 'General Fund'); A.ok(s.touched.every(([row]) => row === 23));
+  A.match(w.g.writeReport({ date: r.releasedOn, cv: r.cvNo, account: 'Meetings', description: 'x', amount: 1, fund: 'General Fund' }).message, /Already/);
+});
+test('a full, missing or refusing report is explained and left untouched', () => {
+  const w = google(); w.g.setup(); const e = { date: w.g.Utilities.formatDate(new Date()), cv: 400, account: 'Meetings', description: 'x', amount: 1, fund: 'General Fund' };
+  A.match(w.g.writeReport(e).message, /no file named/); const s = report(w, 1); A.match(w.g.writeReport(e).message, /full/); A.equal(s.touched.length, 0);
+  const s2 = report(w, 3); A.match(w.g.writeReport({ ...e, account: 'Nope' }).message, /did not accept/); A.equal(s2.cell(23, 2), '');
+});
+test('open Google Form rows are found, and marked when released', () => {
+  const w = google(), b = new w.Book('CASH DISBURSEMENT MONITORING'), s = b.sheets[0]; s.name = 'CURRENT';
+  ['Timestamp', 'Email Address', 'Type of transaction ', 'Pls select which worship center is the request for.', 'Name of requestor', 'Please select which ministry is the request for.', 'Account Type', 'Particulars / Description (x)', 'Purpose of request ', 'Total Amount of Request', 'Date of Activity', 'Pls attach screenshot', 'STATUS', 'CV NO', 'LIQUIDATED?', 'Notes'].forEach((h, i) => s.set(1, i + 1, h));
+  const row = (r, amt, st) => [new Date(1.8e12 + r), 'ana@x.co', 'Cash Advance', 'N/A', 'Ana', 'iSwaat', 'Worship Services', 'Snacks', '', amt, new Date('2026-12-22T00:00:00+08:00'), '', st, '', '', ''].forEach((v, i) => s.set(r, i + 1, v)); row(2, '1', ''); row(3, '500', 'DISBURSED'); row(4, '1,300.50', '');
+  w.g.setup(); const own = w.signIn('owner@x.co'); w.post('savePerson', { email: 'owner@x.co', name: 'Owner', roles: ['approver', 'finance', 'admin'] }, own); const l = w.post('formRows', {}, own).data; A.equal(l.length, 1); A.equal(l[0].amount, '1300.5');
+  const id = w.post('importRows', { sources: [l[0].source] }, own).data.requests[0].id; w.post('decide', { id, approve: true }, own); w.post('makeVouchers', { ids: [id] }, own); w.post('release', { ids: [id] }, own); A.equal(s.cell(4, 13), 'DISBURSED'); A.equal(typeof s.cell(4, 14), 'number'); A.equal(s.cell(3, 14), '');
+});
