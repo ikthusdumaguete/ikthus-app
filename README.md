@@ -4,11 +4,11 @@ The church app of Ikthus Dumaguete. Its first function is **Finance requisition*
 
 ## How it works
 
-1. **Request.** A member signs in with an email code, chooses Operation or Administration, the area and the team, and fills in one short form.
+1. **Request.** A member signs in with an email code, chooses Operation or Administration, the area and the team, and fills in one short form. It asks whether they already paid: if so it is a reimbursement and needs a photo of the receipt, taken with the camera or uploaded.
 2. **Approve.** The approver gets an email and taps Approve or Decline.
 3. **Prepare.** Finance sees only approved requests. The account is suggested and the fund is General Fund; both can be changed from a list. The app gives the next CV numbers and prints two vouchers on each page.
 4. **Release.** When the cash is handed over, Finance marks it released. The app fills the next blank Step 3 row of that month's financial report and tells the requester.
-5. **Settle.** Finance records the receipts of a cash advance.
+5. **Settle.** The requester can add receipt photos after spending a cash advance. Finance records the receipts of a cash advance.
 
 | Part | Where it lives |
 | --- | --- |

@@ -66,3 +66,10 @@ test('old Google Form rows import once and are marked when released', () => {
 test('every suggested account exists in the report dropdown', () => {
   for (const side in IkthusCore.ORG) for (const g of IkthusCore.ORG[side]) for (const k of IkthusCore.kindsFor(side, g.area)) A.ok(IkthusCore.ACCOUNTS.includes(IkthusCore.suggestAccount(side, g.area, k)), [side, g.area, k].join());
 });
+test('receipts can be added later by the requester, and Finance is told', () => {
+  const { s, go, ask, get } = world(), r = ask(), pic = [{ name: 'a.jpg', mime: 'image/jpeg', data: 'AA' }];
+  go('a', 'decide', { id: r.id, approve: true }); go('f', 'makeVouchers', { ids: [r.id] }); go('f', 'release', { ids: [r.id] });
+  A.throws(() => go('a', 'addReceipts', { id: r.id, files: pic }), /cannot add/); A.throws(() => go('r', 'addReceipts', { id: r.id, files: [] }), /at least one/); A.throws(() => go('r', 'addReceipts', { id: r.id, files: [{ name: 'x', mime: 'text/html', data: 'AA' }] }), /photos or PDF/);
+  go('r', 'addReceipts', { id: r.id, files: pic }); go('r', 'addReceipts', { id: r.id, files: pic }); A.equal(JSON.parse(get(r.id).files).length, 2); A.match(s.mails.at(-1).subject, /Receipts sent/); A.deepEqual(s.mails.at(-1).to, ['f@x.co']);
+  go('f', 'liquidate', { id: r.id, actual: 10 }); A.throws(() => go('r', 'addReceipts', { id: r.id, files: pic }), /closed/);
+});

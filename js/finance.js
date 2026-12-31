@@ -46,17 +46,43 @@
     if (d.step === 2) return top + '<h1>' + (d.side === 'Operation' ? 'Which part of operation?' : 'Which part of administration?') + '</h1></header><div class="pick ' + (d.side === 'Operation' ? 'five' : 'three') + '">' + C.ORG[d.side].map(function (g) { return pick('area', g.area, g.purpose); }).join('') + '</div>';
     if (d.step === 3) return top + '<h1>Which team under ' + d.area + '?</h1></header><div class="pick three">' + C.ORG[d.side].filter(function (g) { return g.area === d.area; })[0].units.map(function (u) { return pick('unit', u, ''); }).join('') + '</div>';
     return top + '<h1>Request details</h1><p class="path">' + esc(d.side) + ' / ' + esc(d.area) + (d.unit ? ' / ' + esc(d.unit) : '') + '</p></header><form class="card form" data-form="request">' +
-      '<fieldset class="seg"><legend>Type of request</legend>' + C.TYPES.map(function (t) { return '<label><input type="radio" name="type" value="' + t + '"' + ((d.type || C.TYPES[0]) === t ? ' checked' : '') + ' data-change="type"><span>' + t + '</span></label>'; }).join('') + '</fieldset>' +
+      '<fieldset class="seg full"><legend>Did you already pay for this?</legend>' + [['Cash Advance', 'No, I need the cash first', 'Cash advance'], ['Reimbursement', 'Yes, please pay me back', 'Reimbursement, with a photo of the receipt']].map(function (t) { return '<label><input type="radio" name="type" value="' + t[0] + '"' + ((d.type || C.TYPES[0]) === t[0] ? ' checked' : '') + ' data-change="type"><span><b>' + t[1] + '</b><small>' + t[2] + '</small></span></label>'; }).join('') + '</fieldset>' +
       '<label>Amount (₱)<input name="amount" inputmode="decimal" required autocomplete="off" value="' + esc(d.amount) + '"></label>' +
       '<label>What is the money for?<select name="kind" required>' + (C.kindsFor(d.side, d.area).length > 1 ? '<option value="">Choose one</option>' : '') + opts(C.kindsFor(d.side, d.area), d.kind, function (k) { return C.KINDS[k]; }) + '</select></label>' +
       '<label class="full">Description<textarea name="description" rows="3" maxlength="300" required placeholder="Example: Refreshments for Jan 10 and 17">' + esc(d.description) + '</textarea></label>' +
       '<label>Name on the voucher<input name="payee" required maxlength="80" value="' + esc(d.payee || S.me.name) + '"></label>' +
       '<label>Date of activity<input type="date" name="activityDate" required value="' + esc(d.activityDate || S.today) + '"></label>' +
       '<label>Worship center<select name="center" required><option value="">Choose one</option>' + opts(C.CENTERS, d.center, function (c) { return c === 'N/A' ? 'Not for one center' : c; }) + '</select></label>' +
-      '<div class="full"><span class="lab">Receipts <i id="need">' + need(d.type) + '</i></span><div class="files">' + (d.files || []).map(function (f, i) { return '<span class="file">' + icon('clip') + esc(f.name) + '<button type="button" data-act="dropFile" data-i="' + i + '" aria-label="Remove ' + esc(f.name) + '">×</button></span>'; }).join('') + '<label class="btn plain">' + icon('clip') + 'Add photo or PDF<input type="file" accept="image/*,application/pdf" multiple data-change="files" class="hide"></label></div></div>' +
+      '<div class="full receipts' + (d.type === 'Reimbursement' ? ' must' : '') + '" id="receipts"><span class="lab">Photo of the receipt <i id="need">' + need(d.type) + '</i></span>' + adder(d) + '</div>' +
       '<div class="full bar"><button class="btn main">Send for approval</button></div></form>';
   }
-  function need(t) { return t === 'Reimbursement' ? 'Required. Please also keep the original.' : 'Optional for a cash advance'; }
+  function need(t) { return t === 'Reimbursement' ? 'Required. Please also keep the original.' : 'Not needed yet. You can add it after you spend the cash.'; }
+  // Photos being added, with a camera button and an upload button. "to" holds the files: the draft, or F.more for a request already sent.
+  function adder(to) {
+    return '<div class="shots">' + (to.files || []).map(function (f, i) { return '<figure>' + (/^image/.test(f.mime) ? '<img alt="" src="data:' + f.mime + ';base64,' + f.data + '">' : '<span class="pdf">' + icon('clip') + 'PDF</span>') + '<figcaption>' + esc(f.name) + '</figcaption><button type="button" data-act="dropFile" data-i="' + i + '" aria-label="Remove ' + esc(f.name) + '">×</button></figure>'; }).join('') + '</div>' +
+      '<div class="files">' + (phone ? '<label class="btn plain">' + icon('camera') + 'Take a photo<input type="file" accept="image/*" capture="environment" data-change="files" class="hide"></label>' : '<button type="button" class="btn plain" data-act="camera">' + icon('camera') + 'Take a photo</button>') +
+      '<label class="btn plain">' + icon('upload') + 'Upload a photo or PDF<input type="file" accept="image/*,application/pdf" multiple data-change="files" class="hide"></label></div>';
+  }
+  var phone = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  function holder() { return F.more || F.draft; }
+  function moreDialog() { var r = get(F.more.id); I.dialog('<form data-form="more"><h2>Add receipts</h2><p>' + esc(r.description) + ', ' + peso(r.amount) + '</p><div class="receipts must">' + adder(F.more) + '</div><div class="bar"><button class="btn main"' + (F.more.files.length ? '' : ' disabled') + '>Send receipts</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }
+  function redraw() { if (F.more) moreDialog(); else I.render(); }
+  function addFiles(files) {
+    if (!F.more) saveDraft(); var to = holder(), room = 5 - (to.files || []).length;
+    if (files.length > room) I.toast('You can add up to 5 files at a time.', true);
+    return Promise.all(Array.prototype.slice.call(files, 0, room).map(readFile)).then(function (a) { to.files = (to.files || []).concat(a); redraw(); }, function (e) { I.toast(e.message, true); });
+  }
+  /* Camera window for computers. Phones open their own camera app instead. */
+  function stopCamera() { if (F.stream) F.stream.getTracks().forEach(function (t) { t.stop(); }); F.stream = null; var c = document.getElementById('camera'); if (c) { if (c.open) c.close(); c.remove(); } }
+  function openCamera() {
+    var no = function () { stopCamera(); I.toast('The camera could not open. Allow it in your browser, or upload a photo instead.', true); };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return no();
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }).then(function (s) {
+      F.stream = s; var c = document.createElement('dialog'); c.id = 'camera'; c.className = 'wide';
+      c.innerHTML = '<h2>Take a photo of the receipt</h2><video autoplay playsinline muted></video><div class="bar"><button class="btn main" data-act="snap">' + icon('camera') + 'Take photo</button><button class="btn plain" data-act="stopCamera">Cancel</button></div>';
+      document.body.appendChild(c); c.addEventListener('close', stopCamera); c.querySelector('video').srcObject = s; c.showModal();
+    }).catch(no);
+  }
   function pick(k, v, sub) { return '<button data-act="pick" data-k="' + k + '" data-v="' + esc(v) + '"><strong>' + esc(v) + '</strong>' + (sub ? '<span>' + esc(sub) + '</span>' : '') + '</button>'; }
   function saveDraft() { var f = document.querySelector('[data-form=request]'); if (f) ['type', 'amount', 'kind', 'description', 'payee', 'activityDate', 'center'].forEach(function (k) { F.draft[k] = f.elements[k].value; }); }
   function readFile(file) {
@@ -93,7 +119,7 @@
     var out = head('Finance') + tabs([['approved', 'To prepare', lists.approved.length], ['voucher', 'To release', lists.voucher.length], ['receipts', 'Receipts due', lists.receipts.length], ['released', 'Released']], t, 'ftab');
     if (late.length) out += '<div class="warn"><div><strong>' + many(late.length, 'released request') + (late.length === 1 ? ' is' : ' are') + ' not in the financial report yet.</strong><p>' + esc(late[0].reportNote) + '</p></div><button class="btn plain" data-act="retry">Try again</button></div>';
     if (t === 'released') return out + '<label class="search"><span class="hide">Search</span><input type="search" placeholder="Search name, CV number or description" value="' + esc(F.search) + '" data-search></label><div id="released">' + releasedTable() + '</div>';
-    if (t === 'receipts') return out + (l.length ? '<div class="table due">' + l.map(function (r) { return '<div class="tr"><div class="what"><strong>' + esc(r.payee) + '</strong><small>CV ' + esc(r.cvNo) + ', released ' + esc(day(r.releasedOn)) + '. ' + esc(r.description) + '</small></div><b class="num">' + peso(r.amount) + '</b><button class="btn plain" data-act="askSettle" data-id="' + r.id + '">Settle receipts</button></div>'; }).join('') + '</div>' : empty('No receipts due', 'Released cash advances wait here until their receipts are settled.'));
+    if (t === 'receipts') return out + (l.length ? '<div class="table due">' + l.map(function (r) { return '<div class="tr"><div class="what"><strong>' + esc(r.payee) + '</strong><small>CV ' + esc(r.cvNo) + ', released ' + esc(day(r.releasedOn)) + '. ' + esc(r.description) + '</small>' + files(r) + '</div><b class="num">' + peso(r.amount) + '</b><button class="btn plain" data-act="askSettle" data-id="' + r.id + '">Settle receipts</button></div>'; }).join('') + '</div>' : empty('No receipts due', 'Released cash advances wait here until their receipts are settled.'));
     if (!l.length) return out + empty(t === 'approved' ? 'Nothing to prepare' : 'Nothing to release', t === 'approved' ? 'Approved requests arrive here by themselves.' : 'Vouchers you prepare will wait here until the cash is handed over.') + (t === 'approved' ? formLink() : '');
     out += '<div class="tool"><label class="all"><input type="checkbox" data-change="all"' + (chosen.length === l.length ? ' checked' : '') + '>Select all</label><span class="soft">' + (chosen.length ? chosen.length + ' selected, ' + peso(sum(chosen)) : many(l.length, 'request') + ', ' + peso(sum(l))) + '</span></div>';
     out += '<div class="table">' + l.map(function (r) {
@@ -130,7 +156,7 @@
     var row = function (k, v) { return v ? '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>' : ''; };
     return '<div class="dhead"><h2>' + peso(r.amount) + '</h2><button class="btn plain" data-act="close">Close</button></div><p class="big">' + esc(r.description) + '</p>' +
       (at < 0 ? '<p>' + chip(r) + (r.decisionNote ? ' ' + esc(r.decisionNote) : '') + '</p>' : '<ol class="track">' + ['Sent', 'Approved', 'Voucher', 'Released'].map(function (s, i) { return '<li class="' + (i <= at ? 'ok' : '') + '">' + s + '</li>'; }).join('') + '</ol>') +
-      '<dl>' + row('Request', r.id) + row('For', r.payee) + row('Sent by', r.submittedBy) + row('Under', r.side + ' / ' + place(r)) + row('Type', r.type) + row('Purpose', C.KINDS[r.kind]) + row('Center', r.center) + row('Activity', day(r.activityDate)) + row('CV number', r.cvNo) + (S.me.roles.length ? row('Account', tidy(r.account)) + row('Deduct from', r.fund) : '') + row('Released', r.releasedOn && day(r.releasedOn) + ' by ' + r.releasedBy) + (r.liquidatedAt ? row('Actual expense', peso(r.actual)) + row('Returned', peso(r.returned)) : '') + (I.has('finance') ? row('In report', r.reportNote) : '') + '</dl>' + files(r) +
+      '<dl>' + row('Request', r.id) + row('For', r.payee) + row('Sent by', r.submittedBy) + row('Under', r.side + ' / ' + place(r)) + row('Type', r.type) + row('Purpose', C.KINDS[r.kind]) + row('Center', r.center) + row('Activity', day(r.activityDate)) + row('CV number', r.cvNo) + (S.me.roles.length ? row('Account', tidy(r.account)) + row('Deduct from', r.fund) : '') + row('Released', r.releasedOn && day(r.releasedOn) + ' by ' + r.releasedBy) + (r.liquidatedAt ? row('Actual expense', peso(r.actual)) + row('Returned', peso(r.returned)) : '') + (I.has('finance') ? row('In report', r.reportNote) : '') + '</dl>' + files(r) + (r.email === S.me.email && at >= 0 && !r.liquidatedAt ? '<div class="files"><button class="btn plain" data-act="more" data-id="' + r.id + '">' + icon('camera') + 'Add receipts</button></div>' : '') +
       '<div class="bar">' + (fin ? '<button class="btn plain" data-act="askEdit" data-id="' + r.id + '">Change details</button>' : '') + (r.cvNo && I.has('finance') && at >= 2 ? '<button class="btn plain" data-act="printOne" data-id="' + r.id + '">' + icon('print') + 'Voucher</button>' : '') + (own || fin ? '<button class="btn danger" data-act="askCancel" data-id="' + r.id + '">Cancel request</button>' : '') + '</div><h3>History</h3><ul class="log" id="log"><li class="soft">Loading…</li></ul>';
   }
   function ask(title, body, form, id, btn, danger) { I.dialog('<form data-form="' + form + '" data-id="' + (id || '') + '"><h2>' + title + '</h2>' + body + '<div class="bar"><button class="btn ' + (danger ? 'danger' : 'main') + '">' + btn + '</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }
@@ -139,6 +165,7 @@
   var picked = function () { return Object.keys(F.picked).filter(function (id) { return F.picked[id] && get(id) && get(id).status === F.tab; }).sort(); };
 
   document.addEventListener('input', function (e) { if (e.target.matches('[data-search]')) { F.search = e.target.value; document.getElementById('released').innerHTML = releasedTable(); } });
+  document.getElementById('dialog').addEventListener('close', function () { F.more = null; });
   window.addEventListener('afterprint', function () { document.getElementById('print').innerHTML = ''; });
 
   I.add({
@@ -154,7 +181,10 @@
       todo: function (el) { if (el.dataset.view === 'finance') F.tab = el.dataset.tab; else F.atab = 'pending'; I.go(el.dataset.view); },
       pick: function (el) { var d = F.draft, k = el.dataset.k; if (d[k] !== el.dataset.v) { if (k === 'side') { d.area = d.unit = d.kind = ''; } if (k === 'area') { d.unit = d.kind = ''; } } d[k] = el.dataset.v; d.step = k === 'side' ? 2 : k === 'area' && d.side === 'Operation' ? 3 : 4; I.render(); window.scrollTo(0, 0); },
       stepBack: function () { saveDraft(); var d = F.draft; d.step = d.step === 4 ? (d.side === 'Operation' ? 3 : 2) : d.step - 1; I.render(); },
-      dropFile: function (el) { saveDraft(); F.draft.files.splice(Number(el.dataset.i), 1); I.render(); },
+      dropFile: function (el) { if (!F.more) saveDraft(); holder().files.splice(Number(el.dataset.i), 1); redraw(); },
+      camera: openCamera, stopCamera: stopCamera,
+      snap: function () { var v = document.querySelector('#camera video'); if (!v.videoWidth) return; var c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); stopCamera(); c.toBlob(function (b) { addFiles([new File([b], 'receipt ' + ((holder().files || []).length + 1) + '.jpg', { type: 'image/jpeg' })]); }, 'image/jpeg', 0.9); },
+      more: function (el) { F.more = { id: el.dataset.id, files: [] }; moreDialog(); },
       atab: function (el) { F.atab = el.dataset.tab; I.render(); }, ftab: function (el) { F.tab = el.dataset.tab; F.picked = {}; I.render(); },
       open: function (el) { var r = get(el.dataset.id); I.dialog(detail(r)); I.send('history', { id: r.id }).then(function (l) { var u = document.getElementById('log'); if (u) u.innerHTML = l.map(function (x) { return '<li><b>' + esc(x.action) + '</b> ' + esc(x.who) + ', ' + esc(new Date(x.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + (x.note ? '<br>' + esc(x.note) : '') + '</li>'; }).join(''); }, function (e) { I.toast(e.message, true); }); },
       file: function (el) {
@@ -171,19 +201,20 @@
       printPicked: function () { preview(picked()); }, printOne: function (el) { preview([el.dataset.id]); },
       print: function () { if (S.demo && window.self !== window.top) return I.toast('This preview window cannot print. Printing works on the app\'s own website.', true); document.getElementById('print').innerHTML = sheets(F.printing); window.print(); },
       askRelease: function () { var l = picked().map(get); ask('Release ' + many(l.length, 'voucher') + '?', '<p class="big">' + peso(sum(l)) + '</p><p>Confirm that the cash was handed over. The app will add ' + (l.length === 1 ? 'it' : 'them') + ' to the financial report and tell the ' + (l.length === 1 ? 'requester.' : 'requesters.') + '</p>', 'release', '', 'Yes, released'); },
-      askSettle: function (el) { var r = get(el.dataset.id); ask('Settle receipts', '<p>' + esc(r.payee) + ' received ' + peso(r.amount) + ' under CV ' + esc(r.cvNo) + '.</p><label>Total of the receipts (₱)<input name="actual" inputmode="decimal" required></label><p class="note">The app works out the change to be returned.</p>', 'settle', r.id, 'Save'); },
+      askSettle: function (el) { var r = get(el.dataset.id); ask('Settle receipts', '<p>' + esc(r.payee) + ' received ' + peso(r.amount) + ' under CV ' + esc(r.cvNo) + '.</p>' + (r.files.length ? '' : '<p class="soft">No receipt photos were sent in the app.</p>') + '<label>Total of the receipts (₱)<input name="actual" inputmode="decimal" required></label><p class="note">The app works out the change to be returned.</p>', 'settle', r.id, 'Save'); },
       retry: function () { I.call('retryReport', {}, function () { I.render(); var n = by('released').filter(function (r) { return r.report !== 'yes'; }); I.toast(n.length ? n[0].reportNote : 'All released requests are in the report.', !!n.length); }); },
       formRows: function () { I.call('formRows', {}, function (l) { if (!l.length) return I.toast('There are no open requests in the Google Form list.'); I.dialog('<form data-form="import"><h2>Open Google Form requests</h2><p class="soft">Choose the ones to send for approval.</p><div class="imports">' + l.map(function (f) { return '<label><input type="checkbox" name="s" value="' + esc(f.source) + '"><span><b>' + esc(f.name) + ', ' + peso(f.amount) + '</b><small>' + esc(f.description) + (f.submitted ? '. Sent ' + esc(f.submitted) : '') + '</small></span></label>'; }).join('') + '</div><div class="bar"><button class="btn main">Send for approval</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); }); }
     },
     changes: {
-      type: function (el) { document.getElementById('need').textContent = need(el.value); },
-      files: function (el) { saveDraft(); var d = F.draft, l = Array.prototype.slice.call(el.files, 0, 5 - (d.files || []).length); Promise.all(l.map(readFile)).then(function (a) { d.files = (d.files || []).concat(a); I.render(); }, function (e) { I.toast(e.message, true); }); },
+      type: function (el) { document.getElementById('need').textContent = need(el.value); document.getElementById('receipts').classList.toggle('must', el.value === 'Reimbursement'); },
+      files: function (el) { addFiles(el.files); },
       one: function (el) { F.picked[el.dataset.id] = el.checked; I.render(); }, all: function (el) { by(F.tab).forEach(function (r) { F.picked[r.id] = el.checked; }); I.render(); },
       field: function (el) { var p = { id: el.dataset.id }; p[el.dataset.k] = el.value; I.call('edit', p).then(function (d) { if (!d) I.render(); }); }
     },
     forms: {
+      more: function () { var m = F.more; I.call('addReceipts', m, function () { F.more = null; done('Receipts sent to Finance.')(); }); },
       request: function () {
-        saveDraft(); var d = F.draft; if (d.type === 'Reimbursement' && !(d.files || []).length) return I.toast('Attach a photo of the receipt for a reimbursement.', true);
+        saveDraft(); var d = F.draft; if (d.type === 'Reimbursement' && !(d.files || []).length) { document.getElementById('receipts').scrollIntoView({ block: 'center' }); return I.toast('Add a photo of the receipt so you can be paid back.', true); }
         I.call('submit', d, function () { F.draft = null; I.go('mine'); I.toast('Sent for approval.'); });
       },
       decline: function (f) { I.call('decide', { id: f.dataset.id, approve: false, note: f.note.value }, done('Declined. The requester was told why.')); },

@@ -111,6 +111,15 @@ var IkthusCore = (function () {
       if (to.length) store.mail(to, subject, lines);
     }
     function brief(r) { return [r.payee + ' requests ' + peso(r.amount), r.type + ' for ' + r.area + (r.unit ? ' / ' + r.unit : ''), r.description]; }
+    function checkFiles(list) {
+      var l = (list || []).slice(0, 5);
+      l.forEach(function (f) {
+        if (!/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.mime)) fail('Receipts must be photos or PDF files.');
+        if (String(f.data).length * 0.75 > MAX_FILE) fail('Each receipt must be smaller than 5 MB.');
+      });
+      return l;
+    }
+    function keepFiles(id, l) { return l.map(function (f) { return store.saveFile({ name: id + ' ' + clean(f.name, 80), mime: f.mime, data: f.data }); }); }
     function sees(me, r) { return r.email === me.email || me.roles.length > 0; }
     function view(r) {
       var o = {}; Object.keys(r).forEach(function (k) { o[k] = r[k]; });
@@ -178,16 +187,12 @@ var IkthusCore = (function () {
       var description = clean(p.description, 300); if (!description) fail('Describe the request.');
       var payee = clean(p.payee, 80); if (!payee) fail('Enter the name for the voucher.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(p.activityDate || '')) fail('Choose the date of the activity.');
-      var amount = money(p.amount), uploads = (p.files || []).slice(0, 5);
-      if (p.type === 'Reimbursement' && !uploads.length) fail('Attach a photo of the receipt for a reimbursement.');
-      uploads.forEach(function (f) {
-        if (!/^(image\/(jpeg|png|webp)|application\/pdf)$/.test(f.mime)) fail('Receipts must be photos or PDF files.');
-        if (String(f.data).length * 0.75 > MAX_FILE) fail('Each receipt must be smaller than 5 MB.');
-      });
+      var amount = money(p.amount), uploads = checkFiles(p.files);
+      if (p.type === 'Reimbursement' && !uploads.length) fail('Add a photo of the receipt so you can be paid back.');
       var year = store.today().slice(0, 4);
       var count = store.list('Requests').filter(function (r) { return r.id.indexOf('REQ-' + year) === 0; }).length + 1;
       var id = 'REQ-' + year + '-' + ('000' + count).slice(-4);
-      var files = uploads.map(function (f) { return store.saveFile({ name: id + ' ' + clean(f.name, 80), mime: f.mime, data: f.data }); });
+      var files = keepFiles(id, uploads);
       var r = {
         id: id, createdAt: store.now(), email: me.email, submittedBy: me.name, payee: payee.toUpperCase(), type: p.type, center: p.center,
         side: side, area: group.area, unit: group.units.length ? p.unit : '', kind: p.kind, description: description, amount: String(amount),
@@ -196,6 +201,18 @@ var IkthusCore = (function () {
       store.insert('Requests', r);
       log(me, id, 'Submitted');
       tell(whoHas('approver'), 'For approval: ' + r.payee + ', ' + peso(amount), ['A new request needs your approval.'].concat(brief(r)));
+      return snapshot(me);
+    };
+    // Receipts can also be added after the request was sent, such as once a cash advance has been spent.
+    act.addReceipts = function (me, p) {
+      var r = find(p.id), had = view(r).files;
+      if (r.email !== me.email && me.roles.indexOf('finance') < 0) fail('You cannot add receipts to this request.');
+      if (['declined', 'cancelled'].indexOf(r.status) >= 0 || r.liquidatedAt) fail('This request is closed, so receipts can no longer be added.');
+      var uploads = checkFiles(p.files); if (!uploads.length) fail('Add at least one photo.');
+      if (had.length + uploads.length > 20) fail('A request can hold up to 20 receipts.');
+      store.update('Requests', r.id, { files: JSON.stringify(had.concat(keepFiles(r.id, uploads))) });
+      log(me, r.id, 'Receipts added', uploads.length + (uploads.length === 1 ? ' file' : ' files'));
+      if (r.status === 'released' && me.roles.indexOf('finance') < 0) tell(whoHas('finance'), 'Receipts sent: ' + r.payee + ', CV ' + r.cvNo, ['The receipts for this cash advance are ready to check.'].concat(brief(r)));
       return snapshot(me);
     };
     act.cancel = function (me, p) {
