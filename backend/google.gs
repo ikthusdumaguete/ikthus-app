@@ -288,7 +288,7 @@ function prepareYear(year) {
 // Next year is a copy of this year's file, emptied. It gets its real name only once it is complete.
 function nextYear(past, year) {
   var copy = past.makeCopy('(being prepared) ' + year + ' Financial Report'), ss = SpreadsheetApp.openById(copy.getId()), i;
-  for (i = 0; i < 12; i++) { var sh = ss.getSheetByName(MONTH_NAMES[i] + ' ' + (year - 1)); sh.setName(MONTH_NAMES[i] + ' ' + year); emptyMonth(sh, year + '-' + ('0' + (i + 1)).slice(-2)); }
+  for (i = 0; i < 12; i++) { var sh = ss.getSheetByName(MONTH_NAMES[i] + ' ' + (year - 1)); sh.setName(MONTH_NAMES[i] + ' ' + year); emptyMonth(sh, year + '-' + ('0' + (i + 1)).slice(-2)); if (i) followMonth(sh, "'" + MONTH_NAMES[i - 1] + ' ' + year + "'!"); }
   var jan = ss.getSheetByName('January ' + year), dec = SpreadsheetApp.openById(past.getId()).getSheetByName('December ' + (year - 1));
   FUND_COUNTS.forEach(function (r) { jan.getRange(r).setValues(dec.getRange(r).getValues()); }); ENDS.forEach(function (e) { jan.getRange(e[0]).setValue(dec.getRange(e[1]).getValue()); });
   SpreadsheetApp.flush(); return ss;
@@ -299,11 +299,14 @@ function buildMonths(ss, year) {
   for (i = 1; i < 12; i++) {
     m = MONTH_NAMES[i] + ' ' + year; if (ss.getSheetByName(m)) continue;
     before = "'" + MONTH_NAMES[i - 1] + ' ' + year + "'!"; sh = jan.copyTo(ss); emptyMonth(sh, year + '-' + ('0' + (i + 1)).slice(-2));
-    sh.getRange('I3:M50').clearNote(); ENDS.forEach(function (e) { sh.getRange(e[0]).setFormula('=' + before + e[1]); });
-    // Fund cash counts repeat last month's until someone counts again and types over them.
-    FUND_COUNTS.forEach(function (r) { var g = sh.getRange(r), row = g.getRow(), col = r.replace(/\d.*/, ''), f = []; for (var k = 0; k < g.getNumRows(); k++) f.push(['=N(' + before + col + (row + k) + ')']); g.setFormulas(f); });
+    sh.getRange('I3:M50').clearNote(); followMonth(sh, before);
     sh.setName(m); SpreadsheetApp.flush();
   }
+}
+function followMonth(sh, before) {
+  ENDS.forEach(function (e) { sh.getRange(e[0]).setFormula('=' + before + e[1]); });
+  // Fund cash counts repeat last month's until someone counts again and types over them.
+  FUND_COUNTS.forEach(function (r) { var g = sh.getRange(r), row = g.getRow(), col = r.replace(/\d.*/, ''), f = []; for (var k = 0; k < g.getNumRows(); k++) f.push(['=N(' + before + col + (row + k) + ')']); g.setFormulas(f); });
 }
 function emptyMonth(sh, month) {
   sh.getRange('A4:G27').clearContent(); sh.getRange('A32:G73').clearContent(); SUNDAY_COUNTS.forEach(function (r) { sh.getRange(r).clearContent(); }); sundayTitles(sh, month);
