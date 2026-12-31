@@ -9,7 +9,7 @@
   var place = function (r) { return r.area + (r.unit ? ' / ' + r.unit : ''); };
   var tidy = function (a) { return a.replace('Transporation', 'Transportation').replace('Maintenace', 'Maintenance').replace(' | ', ': '); };
   var opts = function (list, now, label) { return list.map(function (v) { return '<option value="' + esc(v) + '"' + (v === now ? ' selected' : '') + '>' + esc(label ? label(v) : v) + '</option>'; }).join(''); };
-  var open = function (r) { return r.type === 'Cash Advance' && r.status === 'released' && !r.liquidatedAt; };
+  var open = function (r) { return r.type === 'Cash Advance' && !r.auto && r.status === 'released' && !r.liquidatedAt; };
   function chip(r) { return '<span class="chip ' + r.status + '">' + C.STATUS[r.status] + '</span>'; }
   function sum(l) { return l.reduce(function (a, r) { return a + r.amount; }, 0); }
   function many(n, one, more) { return n + ' ' + (n === 1 ? one : more || one + 's'); }
@@ -102,7 +102,7 @@
   function approvalsView() {
     var w = by('pending'), all = F.atab === 'all';
     return head('Approvals') + tabs([['pending', 'Waiting', w.length], ['all', 'All requests']], F.atab, 'atab') + (all ? cards(S.requests) : w.length ? '<div class="approve">' + w.slice().reverse().map(function (r) {
-      return '<article class="card"><div class="amt">' + peso(r.amount) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + (r.email === S.me.email ? '<p class="note">This is your own request. Finance will see that you approved it yourself.</p>' : '') +
+      return '<article class="card"><div class="amt">' + peso(r.amount) + '</div><h2>' + esc(r.description) + '</h2><dl><dt>For</dt><dd>' + esc(r.payee) + '</dd><dt>Under</dt><dd>' + esc(r.side) + ' / ' + esc(place(r)) + '</dd><dt>Type</dt><dd>' + esc(r.type) + '</dd><dt>Activity</dt><dd>' + esc(day(r.activityDate) || 'Not given') + '</dd><dt>Center</dt><dd>' + esc(r.center) + '</dd></dl>' + files(r) + 
         '<div class="bar"><button class="btn main" data-act="approve" data-id="' + r.id + '">Approve</button><button class="btn plain" data-act="askDecline" data-id="' + r.id + '">Decline</button><button class="btn link" data-act="open" data-id="' + r.id + '">Details</button></div></article>';
     }).join('') + '</div>' : empty('Nothing to approve', 'New requests will appear here, and you will get an email.'));
   }
@@ -123,11 +123,14 @@
     if (!l.length) return out + empty(t === 'approved' ? 'Nothing to prepare' : 'Nothing to release', t === 'approved' ? 'Approved requests arrive here by themselves.' : 'Vouchers you prepare will wait here until the cash is handed over.') + (t === 'approved' ? formLink() : '');
     out += '<div class="tool"><label class="all"><input type="checkbox" data-change="all"' + (chosen.length === l.length ? ' checked' : '') + '>Select all</label><span class="soft">' + (chosen.length ? chosen.length + ' selected, ' + peso(sum(chosen)) : many(l.length, 'request') + ', ' + peso(sum(l))) + '</span></div>';
     out += '<div class="table">' + l.map(function (r) {
-      return '<div class="tr edit' + (F.picked[r.id] ? ' on' : '') + '"><input type="checkbox" aria-label="Select ' + esc(r.payee) + '" data-change="one" data-id="' + r.id + '"' + (F.picked[r.id] ? ' checked' : '') + '><button class="what" data-act="open" data-id="' + r.id + '"><strong>' + (r.cvNo ? 'CV ' + esc(r.cvNo) + ', ' : '') + esc(r.payee) + '</strong><small>' + esc(r.description) + '</small><small>' + esc(place(r)) + ', ' + esc(r.type) + (r.ownApproval ? '. Approved by the requester' : '') + '</small></button><b class="num">' + peso(r.amount) + '</b>' +
-        '<label><span>Account</span><select data-change="field" data-k="account" data-id="' + r.id + '">' + opts(C.ACCOUNTS, r.account, tidy) + '</select></label><label><span>Deduct from</span><select data-change="field" data-k="fund" data-id="' + r.id + '">' + opts(C.FUNDS, r.fund) + '</select></label></div>';
+      return '<div class="tr edit' + (F.picked[r.id] ? ' on' : '') + '"><input type="checkbox" aria-label="Select ' + esc(r.payee) + '" data-change="one" data-id="' + r.id + '"' + (F.picked[r.id] ? ' checked' : '') + '><button class="what" data-act="open" data-id="' + r.id + '"><strong>' + (r.cvNo ? 'CV ' + esc(r.cvNo) + ', ' : '') + esc(r.payee) + '</strong><small>' + esc(r.description) + '</small><small>' + esc(place(r)) + ', ' + esc(r.type) + (r.auto ? '. Automatic' : '') + (r.ownApproval ? '. Approved by the requester' : '') + '</small></button><b class="num">' + peso(r.amount) + '</b>' +
+        '<label><span>Account</span><select data-change="field" data-k="account" data-id="' + r.id + '">' + opts(C.ACCOUNTS, r.account, tidy) + '</select></label><label><span>Deduct from</span><select data-change="field" data-k="fund" data-id="' + r.id + '">' + opts(C.FUNDS, r.fund) + '</select></label>' + (r.auto && t === 'approved' && !r.cvNo ? weeks(r) : '') + '</div>';
     }).join('') + '</div><div class="bar stick">' + (t === 'approved' ? '<button class="btn main" data-act="make"' + (chosen.length ? '' : ' disabled') + '>' + icon('print') + 'Prepare ' + (chosen.length ? many(chosen.length, 'voucher') : 'vouchers') + '</button>'
       : '<button class="btn main" data-act="askRelease"' + (chosen.length ? '' : ' disabled') + '>Mark as released</button><button class="btn plain" data-act="printPicked"' + (chosen.length ? '' : ' disabled') + '>' + icon('print') + 'Print</button>') + '</div>';
     return out + (t === 'approved' ? formLink() : '');
+  }
+  function weeks(r) {
+    return '<div class="weeks">' + r.weeks.map(function (d) { var l = r.description.indexOf(': ') > 0 ? C.weekLabel(d) : C.md(d); return '<span>' + l + '<button data-act="skipWeek" data-id="' + r.id + '" data-d="' + d + '" aria-label="Skip ' + l + '">×</button></span>'; }).join('') + '<button class="btn link" data-act="addWeek" data-id="' + r.id + '">' + icon('plus') + 'Next week</button></div>';
   }
   function formLink() { return '<p class="center"><button class="btn link" data-act="formRows">Bring in open requests from the old Google Form</button></p>'; }
   function releasedTable() {
@@ -182,6 +185,7 @@
       pick: function (el) { var d = F.draft, k = el.dataset.k; if (d[k] !== el.dataset.v) { if (k === 'side') { d.area = d.unit = d.kind = ''; } if (k === 'area') { d.unit = d.kind = ''; } } d[k] = el.dataset.v; d.step = k === 'side' ? 2 : k === 'area' && d.side === 'Operation' ? 3 : 4; I.render(); window.scrollTo(0, 0); },
       stepBack: function () { saveDraft(); var d = F.draft; d.step = d.step === 4 ? (d.side === 'Operation' ? 3 : 2) : d.step - 1; I.render(); },
       dropFile: function (el) { if (!F.more) saveDraft(); holder().files.splice(Number(el.dataset.i), 1); redraw(); },
+      addWeek: function (el) { I.call('week', { id: el.dataset.id, add: true }); }, skipWeek: function (el) { I.call('week', { id: el.dataset.id, skip: el.dataset.d }, function () { I.render(); I.toast('Skipped. It will not be added again.'); }); },
       camera: openCamera, stopCamera: stopCamera,
       snap: function () { var v = document.querySelector('#camera video'); if (!v.videoWidth) return; var c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); stopCamera(); c.toBlob(function (b) { addFiles([new File([b], 'receipt ' + ((holder().files || []).length + 1) + '.jpg', { type: 'image/jpeg' })]); }, 'image/jpeg', 0.9); },
       more: function (el) { F.more = { id: el.dataset.id, files: [] }; moreDialog(); },

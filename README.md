@@ -7,6 +7,7 @@ The church app of Ikthus Dumaguete. Its first function is **Finance requisition*
 1. **Request.** A member signs in with an email code, chooses Operation or Administration, the area and the team, and fills in one short form. It asks whether they already paid: if so it is a reimbursement and needs a photo of the receipt, taken with the camera or uploaded.
 2. **Approve.** The approver gets an email and taps Approve or Decline.
 3. **Prepare.** Finance sees only approved requests. The account is suggested and the fund is General Fund; both can be changed from a list. The app gives the next CV numbers and prints two vouchers on each page.
+   Weekly payments set in Settings (Automatic payments) arrive here by themselves, with no request or approval. A week can be skipped, or the next one added, before the voucher is prepared.
 4. **Release.** When the cash is handed over, Finance marks it released. The app fills the next blank Step 3 row of that month's financial report and tells the requester.
 5. **Settle.** The requester can add receipt photos after spending a cash advance. Finance records the receipts of a cash advance.
 
@@ -24,7 +25,8 @@ Do this while signed in to the church Google account that owns the financial rep
 
 1. **Turn on the website.** In this repository: Settings, Pages, Deploy from a branch, `main`, `/ (root)`, Save.
 2. **Add the backend.** Open <https://script.google.com>, choose New project, and name it `Ikthus app`. Replace everything in `Code.gs` with the contents of [`backend/Code.gs`](backend/Code.gs) and save.
-3. **Run setup.** Choose `setup` beside the Run button, press Run, and allow access. This creates the database and the receipts folder.
+   If you were given a `private.gs`, add it as a second script file (+, Script, name it `private`). It holds names and amounts, so never upload it to GitHub.
+3. **Run setup.** Choose `setup` beside the Run button, press Run, and allow access. This creates the database, the receipts folder and a daily run for the weekly payments.
 4. **Deploy.** Deploy, New deployment, type Web app. Execute as **Me**. Who has access: **Anyone**. Copy the web app link. (People still have to sign in; "Anyone" only lets the website reach the backend.)
 5. **Connect them.** Paste the link between the quotes in [`js/config.js`](js/config.js) and commit.
 6. **Give roles.** Open the app, sign in with the same Google account's email, and go to Settings. Add the approver and the Finance team, fill in "Prepared by", and check the next CV number.

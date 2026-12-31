@@ -73,3 +73,18 @@ test('receipts can be added later by the requester, and Finance is told', () => 
   go('r', 'addReceipts', { id: r.id, files: pic }); go('r', 'addReceipts', { id: r.id, files: pic }); A.equal(JSON.parse(get(r.id).files).length, 2); A.match(s.mails.at(-1).subject, /Receipts sent/); A.deepEqual(s.mails.at(-1).to, ['f@x.co']);
   go('f', 'liquidate', { id: r.id, actual: 10 }); A.throws(() => go('r', 'addReceipts', { id: r.id, files: pic }), /closed/);
 });
+test('weekly payments follow the church pattern without a request or approval', () => {
+  const { s, c, go, get } = world(), base = { side: 'Administration', area: 'Ikthus Admin', unit: '', fund: 'General Fund', active: true };
+  const gift = { ...base, name: "Pastor's Lovegift", payee: 'Pastor', amount: 6000, per: 'week', account: 'Personnel | Love Gift Expense', nextDate: '2027-01-03', lead: 3 }, mall = { ...base, side: 'Operation', area: 'Worship', unit: 'Worship Admin', name: 'City Mall rental', payee: 'Lead', amount: 6000, per: 'sunday', account: 'Worship | Rental Expense', nextDate: '2027-01-03', lead: 7 };
+  A.throws(() => go('f', 'saveAutomatic', gift), /not allowed/); A.throws(() => go('m', 'saveAutomatic', { ...gift, nextDate: '2027-01-04' }), /Sunday/);
+  go('m', 'saveAutomatic', gift); go('m', 'saveAutomatic', mall); const all = () => s.list('Requests'); A.equal(all().length, 2);
+  const [g, m] = all(); A.equal(g.status, 'approved'); A.equal(g.description, "Pastor's Lovegift: Jan 3-9, 2027"); A.equal(m.description, 'City Mall rental for Jan 3, 2027');
+  c.daily(); c.daily(); A.equal(all().length, 2, 'never added twice');
+  s.day = '2027-01-08'; c.daily(); A.equal(get(g.id).description, "Pastor's Lovegift: Jan 3-9, Jan 10-16, 2027"); A.equal(get(g.id).amount, '12000'); A.equal(get(m.id).description, 'City Mall rental for Jan 3 & 10, 2027');
+  go('f', 'week', { id: m.id, skip: '2027-01-03' }); A.equal(get(m.id).amount, '6000'); A.equal(get(m.id).description, 'City Mall rental for Jan 10, 2027'); c.daily(); A.equal(get(m.id).amount, '6000');
+  go('f', 'week', { id: g.id, add: true }); go('f', 'week', { id: g.id, add: true }); go('f', 'week', { id: g.id, add: true }); A.equal(get(g.id).description, "Pastor's Lovegift: Jan 3-9, Jan 10-16, Jan 17-23, Jan 24-30, Jan 31-Feb 6, 2027"); A.equal(get(g.id).amount, '30000');
+  go('f', 'makeVouchers', { ids: [g.id] }); go('f', 'release', { ids: [g.id] }); A.equal(s.report[0].amount, 30000); c.daily(); A.equal(all().length, 2, 'paid weeks are not repeated');
+  A.throws(() => go('f', 'week', { id: g.id, add: true }), /already prepared/); A.throws(() => go('f', 'liquidate', { id: g.id, actual: 1 }));
+  s.day = '2027-02-05'; c.daily(); const n = all().filter(r => r.auto === g.auto).at(-1); A.equal(n.description, "Pastor's Lovegift: Feb 7-13, 2027"); A.equal(n.amount, '6000');
+  go('f', 'week', { id: m.id, skip: '2027-01-10' }); A.ok(get(m.id));
+});

@@ -1,6 +1,6 @@
 /* Runs the generated Code.gs against small stand-ins for Google's services. */
 const test = require('node:test'), A = require('node:assert'), fs = require('fs'), vm = require('vm'), crypto = require('crypto');
-function google() {
+function google(extra) {
   let n = 0; const files = {}, props = {}, cache = {}, mails = [];
   class Sheet {
     constructor(name, ss) { this.name = name; this.ss = ss; this.d = []; this.fx = {}; this.rules = {}; this.hidden = false; this.touched = []; }
@@ -24,6 +24,7 @@ function google() {
     DriveApp: { createFolder: () => ({ getId: () => 'folder' }), searchFiles: q => { const l = Object.values(files).filter(f => q.includes('"' + f.name + '"')); return { hasNext: () => l.length > 0, next: () => l.shift() }; } },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ t, setMimeType() { return this; } }) },
     Utilities: { getUuid: () => crypto.randomUUID(), DigestAlgorithm: {}, computeDigest: (_, s) => crypto.createHash('sha256').update(s).digest(), base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), formatDate: (d, tz, f) => new Date(d.getTime() + 8 * 36e5).toISOString().slice(0, 10), parseDate: s => new Date(s + 'T00:00:00+08:00') } };
+  const triggers = []; g.ScriptApp = { getProjectTriggers: () => triggers, newTrigger: n => { const t = { getHandlerFunction: () => n }, b = { timeBased: () => b, everyDays: () => b, atHour: () => b, create: () => triggers.push(t) }; return b; } }; g.triggers = triggers; if (extra) g.PRIVATE_SETUP = extra;
   vm.createContext(g); vm.runInContext(fs.readFileSync(__dirname + '/../backend/Code.gs', 'utf8'), g);
   const post = (action, payload, token) => JSON.parse(g.doPost({ postData: { contents: JSON.stringify({ action, payload, token }) } }).t);
   const signIn = (email, name) => { post('requestCode', { email }); return post('signIn', { email, name, code: mails.at(-1).subject.slice(0, 6) }).data.token; };
@@ -56,4 +57,9 @@ test('open Google Form rows are found, and marked when released', () => {
   const row = (r, amt, st) => [new Date(1.8e12 + r), 'ana@x.co', 'Cash Advance', 'N/A', 'Ana', 'iSwaat', 'Worship Services', 'Snacks', '', amt, new Date('2026-12-22T00:00:00+08:00'), '', st, '', '', ''].forEach((v, i) => s.set(r, i + 1, v)); row(2, '1', ''); row(3, '500', 'DISBURSED'); row(4, '1,300.50', '');
   w.g.setup(); const own = w.signIn('owner@x.co'); w.post('savePerson', { email: 'owner@x.co', name: 'Owner', roles: ['approver', 'finance', 'admin'] }, own); const l = w.post('formRows', {}, own).data; A.equal(l.length, 1); A.equal(l[0].amount, '1300.5');
   const id = w.post('importRows', { sources: [l[0].source] }, own).data.requests[0].id; w.post('decide', { id, approve: true }, own); w.post('makeVouchers', { ids: [id] }, own); w.post('release', { ids: [id] }, own); A.equal(s.cell(4, 13), 'DISBURSED'); A.equal(typeof s.cell(4, 14), 'number'); A.equal(s.cell(3, 14), '');
+});
+test('private setup fills the weekly payments once, and a daily run is scheduled once', () => {
+  const sun = new Date(Date.now() + 8 * 36e5); sun.setUTCDate(sun.getUTCDate() - sun.getUTCDay());
+  const w = google({ settings: { preparedBy: 'OFFICER' }, automatic: [{ name: 'Gift', payee: 'P', amount: '6000', per: 'week', side: 'Administration', area: 'Ikthus Admin', unit: '', kind: 'lovegift', account: 'Personnel | Love Gift Expense', nextDate: sun.toISOString().slice(0, 10), lead: '0' }] });
+  w.g.setup(); w.g.setup(); w.g.everyMorning(); A.equal(w.g.triggers.length, 1); const own = w.signIn('owner@x.co'), d = w.post('load', {}, own).data; A.equal(d.requests.length, 1); A.equal(d.requests[0].amount, 6000); A.equal(d.settings.preparedBy, 'OFFICER');
 });

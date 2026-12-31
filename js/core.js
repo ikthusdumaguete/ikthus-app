@@ -81,6 +81,18 @@ var IkthusCore = (function () {
   var EDITABLE_SETTINGS = ['preparedBy', 'preparedTitle', 'requestsSheet', 'nextCvYear', 'nextCv'];
   var MAX_FILE = 5 * 1024 * 1024;
 
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function addDays(iso, n) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function md(iso) { return MONTHS[Number(iso.slice(5, 7)) - 1] + ' ' + Number(iso.slice(8)); }
+  function weekLabel(iso) { var end = addDays(iso, 6); return md(iso) + '-' + (end.slice(5, 7) === iso.slice(5, 7) ? Number(end.slice(8)) : md(end)); }
+  /* Written the way the church's vouchers word it: "Love gift: Jan 3-9, Jan 10-16, 2027" or "Mall rental for Jan 3 & 10, 2027". */
+  function describe(name, per, dates) {
+    var year = (per === 'week' ? addDays(dates[dates.length - 1], 6) : dates[dates.length - 1]).slice(0, 4);
+    if (per === 'week') return name + ': ' + dates.map(weekLabel).join(', ') + ', ' + year;
+    var parts = dates.map(function (d, i) { return i && d.slice(0, 7) === dates[i - 1].slice(0, 7) ? String(Number(d.slice(8))) : md(d); });
+    return name + ' for ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' & ' + parts[parts.length - 1] : parts[0]) + ', ' + year;
+  }
+
   function fail(msg) { var e = new Error(msg); e.friendly = true; throw e; }
   function clean(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, max || 200); }
   function money(v) {
@@ -124,7 +136,7 @@ var IkthusCore = (function () {
     function view(r) {
       var o = {}; Object.keys(r).forEach(function (k) { o[k] = r[k]; });
       ['amount', 'actual', 'returned'].forEach(function (k) { o[k] = o[k] === '' || o[k] == null ? null : Number(o[k]); });
-      try { o.files = JSON.parse(r.files || '[]'); } catch (e) { o.files = []; }
+      ['files', 'weeks'].forEach(function (k) { try { o[k] = JSON.parse(r[k] || '[]'); } catch (e) { o[k] = []; } });
       return o;
     }
     function snapshot(me) {
@@ -189,9 +201,7 @@ var IkthusCore = (function () {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(p.activityDate || '')) fail('Choose the date of the activity.');
       var amount = money(p.amount), uploads = checkFiles(p.files);
       if (p.type === 'Reimbursement' && !uploads.length) fail('Add a photo of the receipt so you can be paid back.');
-      var year = store.today().slice(0, 4);
-      var count = store.list('Requests').filter(function (r) { return r.id.indexOf('REQ-' + year) === 0; }).length + 1;
-      var id = 'REQ-' + year + '-' + ('000' + count).slice(-4);
+      var id = newId();
       var files = keepFiles(id, uploads);
       var r = {
         id: id, createdAt: store.now(), email: me.email, submittedBy: me.name, payee: payee.toUpperCase(), type: p.type, center: p.center,
@@ -288,7 +298,7 @@ var IkthusCore = (function () {
         store.update('Requests', r.id, { status: 'released', releasedOn: store.today(), releasedBy: me.name });
         log(me, r.id, 'Released, CV ' + r.cvNo);
         var now = find(r.id); toReport(now); store.markSource(now, 'DISBURSED');
-        tell([r.email], 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' ? ['Please keep your receipts and return them to Finance with any change.'] : []));
+        tell([r.email], 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' && !r.auto ? ['Please keep your receipts and return them to Finance with any change.'] : []));
       });
       return snapshot(me);
     };
@@ -299,13 +309,69 @@ var IkthusCore = (function () {
     };
     act.liquidate = function (me, p) {
       need(me, 'finance');
-      var r = find(p.id); if (r.status !== 'released' || r.type !== 'Cash Advance') fail('Only a released cash advance can be closed.');
+      var r = find(p.id); if (r.status !== 'released' || r.type !== 'Cash Advance' || r.auto) fail('Only a released cash advance can be closed.');
       var actual = Number(String(p.actual).replace(/,/g, '')); if (String(p.actual).trim() === '' || !isFinite(actual) || actual < 0) fail('Enter the total of the receipts.');
       actual = Math.round(actual * 100) / 100;
       store.update('Requests', r.id, { actual: String(actual), returned: String(Math.max(0, Math.round((Number(r.amount) - actual) * 100) / 100)), liquidatedAt: store.now() });
       log(me, r.id, 'Receipts settled', 'Actual expense ' + peso(actual));
       store.markSource(find(r.id), 'LIQUIDATED');
       return snapshot(me);
+    };
+
+    /* Automatic payments: repeated every week, so nobody has to request or approve them. */
+    function newId() { var y = store.today().slice(0, 4), n = store.list('Requests').filter(function (r) { return r.id.indexOf('REQ-' + y) === 0; }).length + 1; return 'REQ-' + y + '-' + ('000' + n).slice(-4); }
+    var ROBOT = { name: 'Automatic', email: '' };
+    // Adds the next date to the voucher that is still being prepared, or starts a new one.
+    function addWeek(a, who) {
+      var date = a.nextDate, r = store.list('Requests').filter(function (x) { return x.auto === a.id && x.status === 'approved' && !x.cvNo; })[0];
+      if (r) {
+        var weeks = JSON.parse(r.weeks).concat(date);
+        store.update('Requests', r.id, { weeks: JSON.stringify(weeks), amount: String(Math.round((Number(r.amount) + Number(a.amount)) * 100) / 100), description: describe(a.name, a.per, weeks) });
+        log(who, r.id, 'Added ' + (a.per === 'week' ? weekLabel(date) : md(date)));
+      } else {
+        r = { id: newId(), createdAt: store.now(), email: '', submittedBy: 'Automatic', payee: a.payee, type: 'Cash Advance', center: a.center || 'N/A', side: a.side, area: a.area, unit: a.unit, kind: a.kind,
+          description: describe(a.name, a.per, [date]), amount: a.amount, activityDate: date, files: '[]', status: 'approved', decidedBy: 'Automatic payment', account: a.account, fund: a.fund, auto: a.id, weeks: JSON.stringify([date]) };
+        store.insert('Requests', r); log(who, r.id, 'Added automatically');
+      }
+      a.nextDate = addDays(date, 7); store.update('Automatic', a.id, { nextDate: a.nextDate });
+    }
+    function daily() {
+      var added = [];
+      store.list('Automatic').forEach(function (a) {
+        if (a.active !== 'yes') return;
+        for (var n = 0; n < 26 && a.nextDate <= addDays(store.today(), Number(a.lead) || 0); n++) { added.push(a.payee + ', ' + peso(a.amount) + ': ' + describe(a.name, a.per, [a.nextDate])); addWeek(a, ROBOT); }
+      });
+      if (added.length) tell(whoHas('finance'), 'Weekly payments ready to prepare', ['These were added automatically.'].concat(added));
+      return added.length;
+    }
+    act.week = function (me, p) {
+      need(me, 'finance');
+      var r = find(p.id), a = store.list('Automatic').filter(function (x) { return x.id === r.auto; })[0];
+      if (!a) fail('This is not an automatic payment.'); if (r.status !== 'approved' || r.cvNo) fail('This voucher was already prepared.');
+      if (p.add) { addWeek(a, me); return snapshot(me); }
+      var weeks = JSON.parse(r.weeks), left = weeks.filter(function (d) { return d !== p.skip; }); if (left.length === weeks.length) fail('That date is not on this voucher.');
+      store.update('Requests', r.id, left.length ? { weeks: JSON.stringify(left), amount: String(Math.max(0, Number(r.amount) - Number(a.amount))), description: describe(a.name, a.per, left) } : { status: 'cancelled' });
+      log(me, r.id, 'Skipped ' + (a.per === 'week' ? weekLabel(p.skip) : md(p.skip)));
+      return snapshot(me);
+    };
+    act.saveAutomatic = function (me, p) {
+      need(me, 'admin');
+      var group = (ORG[p.side] || []).filter(function (g) { return g.area === p.area; })[0], old = store.list('Automatic').filter(function (x) { return x.id === p.id; })[0];
+      if (!group || (group.units.length && group.units.indexOf(p.unit) < 0)) fail('Choose where this belongs.');
+      if (ACCOUNTS.indexOf(p.account) < 0) fail('Choose an account from the list.'); if (FUNDS.indexOf(p.fund) < 0) fail('Choose a fund from the list.');
+      if (['week', 'sunday'].indexOf(p.per) < 0) fail('Choose every week or every Sunday.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(p.nextDate || '') || new Date(p.nextDate + 'T00:00:00Z').getUTCDay() !== 0) fail('The next date must be a Sunday.');
+      if (p.nextDate < addDays(store.today(), -60)) fail('The next date is too far back. Please check it.');
+      var lead = Number(p.lead); if (!(lead >= 0 && lead <= 14) || lead % 1) fail('Days before must be 0 to 14.');
+      var a = { name: clean(p.name, 80), payee: clean(p.payee, 80).toUpperCase(), amount: String(money(p.amount)), per: p.per, side: p.side, area: group.area, unit: group.units.length ? p.unit : '', center: CENTERS.indexOf(p.center) >= 0 ? p.center : 'N/A',
+        kind: /Love Gift/.test(p.account) ? 'lovegift' : /Rental Allow/.test(p.account) ? 'housing' : /Rental/.test(p.account) ? 'rental' : /Trans/.test(p.account) ? 'transport' : 'other', account: p.account, fund: p.fund, nextDate: p.nextDate, lead: String(lead), active: p.active ? 'yes' : 'no' };
+      if (!a.name || !a.payee) fail('Enter the description and the name for the voucher.');
+      if (old) store.update('Automatic', old.id, a); else { a.id = store.uid(); store.insert('Automatic', a); }
+      var said = a.name + ', ' + a.payee + ', ' + peso(a.amount) + (a.per === 'week' ? ' every week' : ' every Sunday') + (p.active ? '' : ' (stopped)');
+      log(me, '', 'Automatic payment ' + (old ? 'changed' : 'added'), said);
+      tell(whoHas('approver'), 'Automatic payment ' + (old ? 'changed' : 'added'), [me.name + ' ' + (old ? 'changed' : 'added') + ' a payment that does not need approval each week.', said]);
+      daily();
+      return act.settings(me);
     };
 
     /* Details */
@@ -325,7 +391,7 @@ var IkthusCore = (function () {
     act.importRows = function (me, p) {
       var rows = act.formRows(me).filter(function (f) { return (p.sources || []).indexOf(f.source) >= 0; });
       if (!rows.length) fail('Choose at least one request.');
-      var year = store.today().slice(0, 4), added = [];
+      var added = [];
       rows.forEach(function (f) {
         var m = clean(f.ministry).toLowerCase(), side = 'Administration', area = 'Miscellaneous', unit = '';
         [['iswaat', 'iSWAAT'], ['iworship', 'iWORSHIP'], ['itech', 'iTECH'], ['ikids', 'iKIDS']].forEach(function (x) { if (m === x[0]) { side = 'Operation'; area = 'Worship'; unit = x[1]; } });
@@ -334,7 +400,7 @@ var IkthusCore = (function () {
         if (m.indexOf('admin') === 0) area = 'Ikthus Admin';
         var words = (f.accountType + ' ' + f.description).toLowerCase();
         var kind = /snack|refresh|communion|meal|lunch|coffee/.test(f.description.toLowerCase()) ? 'food' : /^transport/.test(words) ? 'transport' : /^rental/.test(words) ? 'rental' : /^utilit/.test(words) ? 'utilities' : /^benevolent/.test(words) ? 'benevolent' : /^special/.test(words) ? 'event' : /^pastoral/.test(words) ? 'lovegift' : 'supplies';
-        var count = store.list('Requests').filter(function (r) { return r.id.indexOf('REQ-' + year) === 0; }).length + 1, id = 'REQ-' + year + '-' + ('000' + count).slice(-4);
+        var id = newId();
         var r = { id: id, createdAt: store.now(), email: clean(f.email).toLowerCase(), submittedBy: f.name + ' (Google Form)', payee: clean(f.name, 80).toUpperCase(), type: TYPES.indexOf(clean(f.type)) >= 0 ? clean(f.type) : TYPES[0],
           center: CENTERS.indexOf(f.center) >= 0 ? f.center : 'N/A', side: side, area: area, unit: unit, kind: kind, description: clean(f.description, 300) || clean(f.purpose, 300) || '(no description)', amount: String(money(f.amount)),
           activityDate: f.activityDate || '', files: '[]', formReceipts: clean(f.receipts, 500), status: 'pending', account: suggestAccount(side, area, kind), fund: 'General Fund', source: f.source };
@@ -350,7 +416,7 @@ var IkthusCore = (function () {
       var s = {}, y = store.today().slice(0, 4);
       EDITABLE_SETTINGS.forEach(function (k) { s[k] = store.setting(k) || ''; });
       s.nextCvYear = y; s.nextCv = nextCv(y);
-      return { settings: s, people: store.list('People').map(function (p) { return { email: p.email, name: p.name, roles: String(p.roles || '').split(',').filter(Boolean) }; }) };
+      return { settings: s, people: store.list('People').map(function (p) { return { email: p.email, name: p.name, roles: String(p.roles || '').split(',').filter(Boolean) }; }), automatic: store.list('Automatic') };
     };
     act.saveSettings = function (me, p) {
       need(me, 'admin');
@@ -377,6 +443,7 @@ var IkthusCore = (function () {
 
     var READS = ['load', 'history', 'file', 'formRows', 'settings'];
     return {
+      daily: function () { return store.lock(daily); },
       handle: function (action, payload, token) {
         payload = payload || {};
         if (Object.prototype.hasOwnProperty.call(pub, action)) return store.lock(function () { return pub[action](payload); });
@@ -387,6 +454,6 @@ var IkthusCore = (function () {
     };
   }
 
-  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, suggestAccount: suggestAccount };
+  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, weekLabel: weekLabel, md: md, suggestAccount: suggestAccount };
 })();
 if (typeof module !== 'undefined') module.exports = IkthusCore;

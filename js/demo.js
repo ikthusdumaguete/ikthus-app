@@ -3,7 +3,7 @@ var IkthusDemo = (function () {
   'use strict';
   function makeStore(opts) {
     opts = opts || {};
-    var t = { People: [], Requests: [], Log: [], Sessions: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
+    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
     var today = opts.today || new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
     var store = {
       mails: mails, report: report, marks: marks, tables: t, reportFull: false,
@@ -34,6 +34,10 @@ var IkthusDemo = (function () {
       core.handle('submit', { side: side, area: area, unit: unit, kind: kind, type: type, center: center, payee: payee, description: d, amount: a, activityDate: s.today(), files: type === 'Reimbursement' ? [{ name: 'receipt.png', mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' }] : [] }, 'requester@demo');
       return s.tables.Requests[s.tables.Requests.length - 1].id;
     };
+    [["Pastor's Lovegift", 'SAMPLE PASTOR', '6000', 'week', 'Administration', 'Ikthus Admin', '', 'lovegift', 'Personnel | Love Gift Expense', '3'], ['Admin Allowance', 'SAMPLE ADMIN', '1000', 'week', 'Administration', 'Ikthus Admin', '', 'lovegift', 'Personnel | Love Gift Expense', '3'], ['City Mall rental', 'SAMPLE LEADER', '6000', 'sunday', 'Operation', 'Worship', 'Worship Admin', 'rental', 'Worship | Rental Expense', '7']].forEach(function (a, i) {
+      var d = new Date(s.today() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+      s.insert('Automatic', { id: 'auto' + i, name: a[0], payee: a[1], amount: a[2], per: a[3], side: a[4], area: a[5], unit: a[6], kind: a[7], account: a[8], lead: a[9], fund: 'General Fund', center: 'N/A', active: 'yes', nextDate: d.toISOString().slice(0, 10) });
+    });
     var N = 'Ikthus North (Citymall)', S = 'Ikthus South (Robinsons)', C = 'Ikthus Center (Marketplace)';
     var a = add('Administration', 'Rentals', '', 'rental', 'Cash Advance', C, 'Sample Leader', 'Marketplace rental for the month', 40000);
     var b = add('Administration', 'Transportation', '', 'transport', 'Cash Advance', 'N/A', 'Sample Pastor', 'Gasoline allowance, 2 weeks', 4000);
@@ -44,6 +48,7 @@ var IkthusDemo = (function () {
     add('Operation', 'Worship', 'iTECH', 'repairs', 'Reimbursement', S, 'Sample Technician', 'Replacement XLR cables', 1200);
     [a, b, c, d, e].forEach(function (id) { core.handle('decide', { id: id, approve: true }, 'approver@demo'); });
     core.handle('makeVouchers', { ids: [a, b] }, 'finance@demo'); core.handle('release', { ids: [a] }, 'finance@demo');
+    core.daily();
     return { store: s, call: function (action, payload, token) { return core.handle(action, payload, token); } };
   }
   return { start: start, makeStore: makeStore };

@@ -6,7 +6,8 @@ var TIME_ZONE = 'Asia/Manila';
 var TABLES = {
   People: ['id', 'email', 'name', 'roles', 'createdAt'],
   Requests: ['id', 'status', 'createdAt', 'payee', 'description', 'amount', 'type', 'center', 'side', 'area', 'unit', 'kind', 'account', 'fund', 'cvNo', 'cvYear', 'cvDate', 'activityDate',
-    'email', 'submittedBy', 'decidedBy', 'decidedAt', 'decisionNote', 'ownApproval', 'releasedOn', 'releasedBy', 'report', 'reportNote', 'actual', 'returned', 'liquidatedAt', 'files', 'formReceipts', 'source'],
+    'email', 'submittedBy', 'decidedBy', 'decidedAt', 'decisionNote', 'ownApproval', 'releasedOn', 'releasedBy', 'report', 'reportNote', 'actual', 'returned', 'liquidatedAt', 'files', 'formReceipts', 'source', 'auto', 'weeks'],
+  Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
   Settings: ['id', 'value']
@@ -32,8 +33,18 @@ function setup() {
   if (!store.setting('requestsSheet')) {
     var f = newestSheetNamed('CASH DISBURSEMENT MONITORING'); if (f) store.setSetting('requestsSheet', f.getUrl());
   }
+  // Names and amounts stay out of the public code: they come from an optional second file, private.gs.
+  if (typeof PRIVATE_SETUP !== 'undefined') {
+    Object.keys(PRIVATE_SETUP.settings || {}).forEach(function (k) { if (!store.setting(k)) store.setSetting(k, PRIVATE_SETUP.settings[k]); });
+    if (!store.list('Automatic').length) (PRIVATE_SETUP.automatic || []).forEach(function (a) { store.insert('Automatic', Object.assign({ id: store.uid(), active: 'yes', center: 'N/A', fund: 'General Fund' }, a)); });
+  }
+  if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'everyMorning'; })) ScriptApp.newTrigger('everyMorning').timeBased().everyDays(1).atHour(5).create();
+  everyMorning();
   console.log('Setup finished. Sign in to the app with ' + owner);
 }
+
+/* Google runs this each morning to add the weekly payments that are due. */
+function everyMorning() { IkthusCore.create(googleStore()).daily(); }
 
 function doGet() { return ContentService.createTextOutput('The Ikthus app backend is running.'); }
 
