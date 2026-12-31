@@ -12,6 +12,7 @@ var TABLES = {
   Months: ['id', 'readAt', 'data'],
   Messages: ['id', 'requestId', 'at', 'who', 'email', 'team', 'text'],
   Tithes: ['id', 'sunday', 'center', 'amount', 'envelopes', 'countedOn', 'countedBy', 'savedBy', 'savedAt', 'report', 'reportNote', 'cash'],
+  Income: ['id', 'date', 'account', 'fund', 'way', 'description', 'amount', 'savedBy', 'savedAt', 'report', 'reportNote'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -152,6 +153,7 @@ function googleStore() {
     readFile: function (id) { var b = DriveApp.getFileById(id).getBlob(); return { name: b.getName(), mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) }; },
 
     writeReport: function (e) { var r = writeReport(e); follow(e.date); return r; }, readReport: readReport,
+    writeIncome: function (e, before) { var r = writeIncome(e, before); follow((e || before).date); if (before) follow(before.date); return r; },
     writeTithes: function (e, before) { var r = writeTithes(e, before); follow((e || before).countedOn); return r; },
     formRows: function () {
       var sh = formSheet(store); if (!sh) { var e = new Error('Add the link of the cash disbursement sheet in Settings first.'); e.friendly = true; throw e; }
@@ -268,8 +270,8 @@ function stepTwo(sh) {
   if (head < 0) return null;
   var f = sh.getRange(1, c.amount, rows, 1).getFormulas(), end = -1; for (i = head + 1; i < rows; i++) if (/^=\s*SUM/i.test(f[i][0])) { end = i; break; }
   if (end < 0) return null;
-  var last = head, at = {}; for (i = head + 1; i < end; i++) { if (['date', 'account', 'description', 'envelopes', 'amount'].some(function (k) { return String(v[i][c[k] - 1]).trim() !== ''; })) last = i; at[plain(v[i][c.description - 1])] = { row: i + 1, amount: Number(v[i][c.amount - 1]) }; }
-  return { sheet: sh, cols: c, at: at, free: last + 1 < end ? last + 2 : 0 };
+  var last = head, at = {}, list = [], gap = 0; for (i = head + 1; i < end; i++) { list.push({ row: i + 1, date: isDate(v[i][c.date - 1]) ? Utilities.formatDate(v[i][c.date - 1], sh.getParent().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : '', text: plain(v[i][c.description - 1]), amount: Number(v[i][c.amount - 1]) }); if (['date', 'account', 'description', 'envelopes', 'amount'].some(function (k) { return String(v[i][c[k] - 1]).trim() !== ''; })) last = i; else if (!gap) gap = i + 1; at[plain(v[i][c.description - 1])] = { row: i + 1, amount: Number(v[i][c.amount - 1]) }; }
+  return { sheet: sh, cols: c, at: at, rows: list, free: last + 1 < end ? last + 2 : gap };
 }
 function plain(s) { return String(s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 /* Writes, corrects or removes one count. "before" is what the app wrote earlier, if anything. */
@@ -293,6 +295,29 @@ function writeTithes(e, before) {
   }
   var note = ''; try { if (e.cash) { if (!fillCash(sh, e, /#gid=/.test(book.url))) note = '. The bills could not be filled in, because there is no empty cash count table'; } else if (before && before.cash) emptyCash(sh, before); SpreadsheetApp.flush(); } catch (err) { console.error(err.stack || err); note = '. The bills could not be filled in'; }
   return { ok: true, message: book.name + ', row ' + row + note };
+}
+
+/* Other money in, in Step 2 of the month it was received. A row the app wrote is found again by its date, description and amount. */
+function writeIncome(e, before) {
+  var part = ['date', 'account', 'description', 'envelopes', 'amount', 'fund'], old = null;
+  if (before) {
+    var was = reportFor(before.date.slice(0, 7)); if (was.ss) was.sheets.map(stepTwo).filter(Boolean).forEach(function (s) { s.rows.forEach(function (r) { if (!old && r.date === before.date && r.text === plain(before.description) && Math.abs(r.amount - before.amount) < 0.005) old = { s: s, row: r.row }; }); });
+    if (!old && was.ss) return { ok: false, message: 'The row for "' + before.description + '" was changed by hand in ' + was.name + '. Please correct it there first.' };
+  }
+  var drop = function () { if (old) { part.forEach(function (k) { old.s.sheet.getRange(old.row, old.s.cols[k]).clearContent(); }); SpreadsheetApp.flush(); } };
+  if (!e) { drop(); return { ok: true, message: '' }; }
+  var book = reportFor(e.date.slice(0, 7)); if (!book.ss) return { ok: false, message: book.message };
+  var same = old && before.date.slice(0, 7) === e.date.slice(0, 7), spot = same ? old.s : book.sheets.map(stepTwo).filter(Boolean).pop(); if (!spot) return { ok: false, message: 'Step 2 was not found in ' + book.name + '.' };
+  var sh = spot.sheet, c = spot.cols, row = same ? old.row : spot.free; if (!row) return { ok: false, message: 'Step 2 of ' + book.name + ' is full.' };
+  try {
+    sh.getRange(row, c.date).setValue(Utilities.parseDate(e.date, book.ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd')); sh.getRange(row, c.account).setValue(allowed(sh.getRange(row, c.account), e.account));
+    sh.getRange(row, c.description).setValue(/^[=+\-@]/.test(e.description) ? "'" + e.description : e.description); sh.getRange(row, c.amount).setValue(e.amount); sh.getRange(row, c.fund).setValue(allowed(sh.getRange(row, c.fund), e.fund)); SpreadsheetApp.flush();
+  } catch (err) {
+    if (!same) part.forEach(function (k) { try { sh.getRange(row, c[k]).clearContent(); } catch (x) {} });
+    console.error(err); return { ok: false, message: book.name + ' did not accept the entry: ' + err.message };
+  }
+  if (!same) drop();
+  return { ok: true, message: book.name + ', row ' + row };
 }
 
 /* The cash count tables on the right of the report: a title, a header, twelve bills and coins, and a total. */

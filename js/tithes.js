@@ -1,4 +1,4 @@
-/* Sunday tithes: count one or several Sundays at once, South and North apart. */
+/* Money in: the Sunday tithes, counted for South and North apart, and any other money received. */
 (function () {
   'use strict';
   var I = Ikthus, S = I.S, C = IkthusCore, esc = I.esc, peso = I.peso, icon = I.icon, T = { data: null, who: '', form: {} }, SIDES = ['South', 'North'], BILLS = C.DENOMINATIONS;
@@ -18,11 +18,31 @@
   }
 
   function view() {
-    if (!I.has('finance')) return ''; var top = '<header class="page"><h1>Sunday tithes</h1><p class="soft">Count one Sunday or several together. Each Sunday stays separate, for South and North.</p></header>';
+    if (!I.has('finance')) return ''; var other = T.tab === 'other', top = '<header class="page"><h1>Money in</h1><p class="soft">' + (other ? 'Online tithes, donations and change that was returned.' : 'Count one Sunday or several together. Each Sunday stays separate, for South and North.') + '</p></header><div class="tabs" role="tablist">' + [['sunday', 'Sunday tithes', S.tithesDue], ['other', 'Other money in', 0]].map(function (t) { return '<button role="tab" aria-selected="' + ((T.tab || 'sunday') === t[0]) + '" data-act="inTab" data-tab="' + t[0] + '">' + t[1] + (t[2] ? ' <b class="count">' + t[2] + '</b>' : '') + '</button>'; }).join('') + '</div>';
     if (!T.data || T.who !== S.me.email) { setTimeout(function () { if (S.view === 'tithes' && !S.busy) load(); }, 0); return top + '<p class="soft">Loading…</p>'; }
-    var d = T.data, bad = d.list.filter(function (t) { return t.report === 'no'; });
-    return top + (bad.length ? '<div class="warn"><div><strong>' + many(bad.length, 'count') + ' could not be written in the financial report.</strong><p>' + esc(bad[0].reportNote) + '</p></div><button class="btn plain" data-act="tithesRetry">Try again</button></div>' : '') + countForm(d) + history(d);
+    var d = T.data, bad = d.list.concat(d.income).filter(function (t) { return t.report === 'no'; });
+    return top + (bad.length ? '<div class="warn"><div><strong>' + (bad.length === 1 ? '1 entry' : bad.length + ' entries') + ' could not be written in the financial report.</strong><p>' + esc(bad[0].reportNote) + '</p></div><button class="btn plain" data-act="tithesRetry">Try again</button></div>' : '') + (other ? otherForm() + otherList(d) : countForm(d) + history(d));
   }
+
+  /* Other money in */
+  var KIND = { 'Tithes and Offering': 'Tithes or offering, such as online', 'Donations without Restrictions': 'Donation for any need', 'Donations with Restrictions': 'Donation for one ministry', Returns: 'Returned change from a cash advance' };
+  function pickOne(list, now, label) { return list.map(function (v) { return '<option value="' + esc(v) + '"' + (v === now ? ' selected' : '') + '>' + esc(label ? label(v) : v) + '</option>'; }).join(''); }
+  function otherFields(x) {
+    return '<label>What kind of money?<select name="account" required><option value="">Choose one</option>' + pickOne(C.INCOME, x.account, function (v) { return KIND[v]; }) + '</select></label><label>Put it in<select name="fund" required>' + pickOne(C.FUNDS, x.fund || 'General Fund') + '</select></label>' +
+      '<label>Amount (₱)<input name="amount" inputmode="decimal" autocomplete="off" required value="' + esc(x.amount) + '"></label><label>How was it received?<select name="way">' + pickOne(C.WAYS, x.way || 'Cash', function (v) { return v === 'Online' ? 'Online or bank transfer' : v; }) + '</select></label>' +
+      '<label class="full">Description<input name="description" required maxlength="200" placeholder="Example: Donation for iKids chairs" value="' + esc(x.description) + '"></label><label>Date received<input type="date" name="date" required max="' + S.today + '" value="' + esc(x.date || S.today) + '"></label><p class="note full" data-innote>' + inNote(x.date || S.today, x.fund || 'General Fund') + '</p>';
+  }
+  function inNote(date, fund) { return 'This goes into Step 2 of the ' + month(date) + ' report, under ' + esc(fund) + '.' + (C.NO_BOX.indexOf(fund) >= 0 ? ' The report has no balance box for this fund, so it adds to Total in but not to any fund balance.' : ''); }
+  function otherForm() { return '<form class="card form" data-form="income"><h2 class="full">Add money in</h2>' + otherFields(T.other || {}) + '<div class="full bar"><button class="btn main">Save</button></div></form>'; }
+  function otherList(d) {
+    if (!d.income.length) return ''; var out = '', now = '';
+    d.income.forEach(function (x) { var m = x.date.slice(0, 7); if (m !== now) { if (now) out += '</div>'; now = m; out += '<h2 class="sec">' + month(x.date) + ', ' + peso(d.income.reduce(function (a, y) { return a + (y.date.slice(0, 7) === m ? y.amount : 0); }, 0)) + '</h2><div class="list">'; }
+      out += '<button class="row" data-act="inEdit" data-id="' + esc(x.id) + '"><span class="grow"><strong>' + esc(x.description) + '</strong><small>' + esc(x.account) + '. ' + (x.way === 'Cash' ? 'Cash' : x.way) + ', ' + md(x.date) + (x.report === 'no' ? '. Not in the report yet' : '') + '</small></span><span class="end"><b>' + peso(x.amount) + '</b><small>' + esc(x.fund) + '</small></span></button>'; });
+    return out + '</div><p class="soft small">Tap an entry to correct or remove it. The financial report is corrected too.</p>';
+  }
+  function inValues(f) { var o = {}; ['account', 'fund', 'way', 'description', 'amount', 'date'].forEach(function (k) { o[k] = f.elements[k].value; }); return o; }
+  document.addEventListener('input', function (e) { var f = e.target.closest('[data-form=income],[data-form=incomeEdit]'); if (!f) return; var o = inValues(f); if (f.dataset.form === 'income') T.other = o; if (o.date) f.querySelector('[data-innote]').innerHTML = inNote(o.date, o.fund); });
+
   function box(day, center, k, label, mode) { var id = day + '|' + center + '|' + k; return '<label>' + label + '<input inputmode="' + mode + '" autocomplete="off" data-t="' + id + '" value="' + esc(T.form[id]) + '"></label>'; }
   function countForm(d) {
     if (!d.missing.length) return '<section class="card empty"><h2>All Sundays are counted</h2><p class="soft">The next Sunday will show here by itself.</p></section>';
@@ -58,7 +78,7 @@
     if (!rows.length && !t.late.length) return '';
     var body = rows.map(function (r) { return line(r.sunday, r.counts, r.future); }).join(''), mine = all, part = function (c) { var l = mine.filter(function (x) { return !c || x.center === c; }); return '<td><b>' + peso(l.reduce(function (a, x) { return a + x.amount; }, 0)) + '</b><small>' + l.reduce(function (a, x) { return a + x.envelopes; }, 0) + ' env</small></td>'; };
     var open = rows.filter(function (r) { return !r.future && r.counts.length < 2; }).length, next = mine.filter(function (x) { return x.countedOn.slice(0, 7) !== here; }), add = function (l) { return l.reduce(function (a, x) { return a + x.amount; }, 0); };
-    return '<section class="card"><div class="shead"><h2>Tithes by Sunday</h2>' + (d.editable ? '<button class="btn plain noprint" data-act="go" data-view="tithes">' + (open ? 'Count tithes' : 'Open tithes') + '</button>' : '') + '</div>' + (open ? '<p class="note">' + many(open, 'Sunday') + ' of ' + name(here) + (open === 1 ? ' is' : ' are') + ' not fully counted yet.</p>' : '') +
+    return '<section class="card"><div class="shead"><h2>Tithes by Sunday</h2>' + (d.editable ? '<button class="btn plain noprint" data-act="inOpen" data-tab="sunday" data-view="tithes">' + (open ? 'Count tithes' : 'Open tithes') + '</button>' : '') + '</div>' + (open ? '<p class="note">' + many(open, 'Sunday') + ' of ' + name(here) + (open === 1 ? ' is' : ' are') + ' not fully counted yet.</p>' : '') +
       '<table class="ytable ttable"><thead><tr><th>Sunday</th><th>South</th><th>North</th><th>Total</th></tr></thead><tbody>' + body + '</tbody><tfoot><tr><th scope="row">' + name(here, true) + '</th>' + part('South') + part('North') + part() + '</tr></tfoot></table>' +
       (next.length ? '<p class="soft small">' + peso(add(next)) + ' of this was counted in a later month, so it is in the Total in of that month.</p>' : '') + (t.late.length ? '<p class="soft small">The Total in of ' + name(here) + ' also has ' + peso(add(t.late)) + ' from earlier Sundays counted this month: ' + t.late.map(function (x) { return md(x.sunday) + ' ' + x.center; }).join(', ') + '.</p>' : '') + '</section>';
   };
@@ -71,11 +91,15 @@
     document.getElementById('tall').innerHTML = totals(); if (k === 'on' && e.target.value) document.getElementById('tnote').textContent = note();
   });
   I.add({
-    nav: function () { return I.has('finance') ? [{ view: 'tithes', label: 'Tithes', icon: 'envelope', desktop: true, count: S.tithesDue }] : []; },
-    home: function () { return I.has('finance') ? '<section class="card fn"><div><h2>Sunday tithes</h2><p class="soft">' + (S.tithesDue ? many(S.tithesDue, 'Sunday') + ' to count. ' : 'All Sundays are counted. ') + 'What you enter goes into the financial report.</p></div><button class="btn ' + (S.tithesDue ? 'main' : 'plain') + '" data-act="go" data-view="tithes">' + icon('envelope') + (S.tithesDue ? 'Count tithes' : 'Open tithes') + '</button></section>' : ''; },
+    nav: function () { return I.has('finance') ? [{ view: 'tithes', label: 'Money in', icon: 'envelope', desktop: true, count: S.tithesDue }] : []; },
+    home: function () { return I.has('finance') ? '<section class="card fn"><div><h2>Money in</h2><p class="soft">' + (S.tithesDue ? many(S.tithesDue, 'Sunday') + ' to count. ' : 'All Sundays are counted. ') + 'Tithes, donations and online money go into the financial report.</p></div><div class="two"><button class="btn ' + (S.tithesDue ? 'main' : 'plain') + '" data-act="inOpen" data-tab="sunday" data-view="tithes">' + icon('envelope') + (S.tithesDue ? 'Count tithes' : 'Open tithes') + '</button><button class="btn plain" data-act="inOpen" data-tab="other" data-view="tithes">' + icon('plus') + 'Other money in</button></div></section>' : ''; },
     views: { tithes: view },
     actions: {
-      tithesRetry: function () { I.call('retryTithes', {}, function (d) { show(d); var n = d.list.filter(function (t) { return t.report === 'no'; }); I.toast(n.length ? n[0].reportNote : 'All counts are in the report.', !!n.length); }); },
+      inTab: function (el) { T.tab = el.dataset.tab; I.render(); }, inOpen: function (el) { T.tab = el.dataset.tab; I.go('tithes'); },
+      inEdit: function (el) { var x = T.data.income.filter(function (y) { return y.id === el.dataset.id; })[0]; I.dialog('<form data-form="incomeEdit" data-id="' + esc(x.id) + '"><h2>Correct this entry</h2>' + otherFields(x) + (x.reportNote ? '<p class="soft small">' + (x.report === 'yes' ? 'Written in: ' : '') + esc(x.reportNote) + '</p>' : '') + '<div class="bar"><button class="btn main">Save</button><button type="button" class="btn plain" data-act="close">Not now</button><button type="button" class="btn danger" data-act="inRemove" data-id="' + esc(x.id) + '">Remove</button></div></form>'); },
+      inRemove: function (el) { var x = T.data.income.filter(function (y) { return y.id === el.dataset.id; })[0]; I.dialog('<h2>Remove this money in?</h2><p>' + esc(x.description) + ', ' + peso(x.amount) + '</p><p class="soft">It is also taken out of the financial report.</p><div class="bar"><button class="btn danger" data-act="inRemoveYes" data-id="' + esc(x.id) + '">Remove</button><button class="btn plain" data-act="close">Keep it</button></div>'); },
+      inRemoveYes: function (el) { I.call('removeIncome', { id: el.dataset.id }, function (d) { I.closeDialog(); show(d); I.toast('Removed.'); }); },
+      tithesRetry: function () { I.call('retryTithes', {}, function (d) { show(d); var n = d.list.concat(d.income).filter(function (t) { return t.report === 'no'; }); I.toast(n.length ? n[0].reportNote : 'Everything is in the report.', !!n.length); }); },
       tithesNone: function (el) { var m = T.data.missing.filter(function (x) { return x.sunday === el.dataset.d; })[0]; I.dialog('<form data-form="tithesNone" data-d="' + m.sunday + '"><h2>No collection on ' + esc(I.day(m.sunday)) + '?</h2><p class="soft">Use this when there was no service or no offering. It takes the Sunday off the list.</p><fieldset class="roles">' + m.centers.map(function (c) { return '<label><input type="checkbox" name="c" value="' + c + '" checked>' + c + '</label>'; }).join('') + '</fieldset><div class="bar"><button class="btn main">Yes, no collection</button><button type="button" class="btn plain" data-act="close">Not now</button></div></form>'); },
       titheEdit: function (el) {
         var t = T.data.list.filter(function (x) { return x.id === el.dataset.id; })[0];
@@ -85,6 +109,8 @@
       titheRemoveYes: function (el) { I.call('removeTithes', { id: el.dataset.id }, function (d) { I.closeDialog(); show(d); I.toast('Removed.'); }); }
     },
     forms: {
+      income: function (f) { I.call('saveIncome', inValues(f), function (d) { T.other = null; show(d); window.scrollTo(0, 0); var bad = d.income.some(function (x) { return x.report === 'no'; }); I.toast(bad ? 'Saved, but the report still needs attention.' : 'Saved and written in the financial report.', bad); }); },
+      incomeEdit: function (f) { var o = inValues(f); o.id = f.dataset.id; I.call('saveIncome', o, function (d) { I.closeDialog(); show(d); I.toast('Saved. The report was corrected too.'); }); },
       tithes: function (f) {
         var l = filled().filter(function (r) { return T.data.missing.some(function (m) { return m.sunday === r.sunday && m.centers.indexOf(r.center) >= 0; }); }); if (!l.length) return I.toast('Enter at least one count.', true);
         I.call('saveTithes', { countedOn: f.elements.on.value, countedBy: f.elements.by.value, rows: l }, function (d) { T.form = {}; show(d); window.scrollTo(0, 0); var bad = d.list.filter(function (t) { return t.report === 'no'; }).length; I.toast(bad ? 'Saved, but the report still needs attention.' : 'Saved and written in the financial report.', !!bad); });

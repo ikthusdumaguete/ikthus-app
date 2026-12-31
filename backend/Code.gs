@@ -14,6 +14,7 @@ var TABLES = {
   Months: ['id', 'readAt', 'data'],
   Messages: ['id', 'requestId', 'at', 'who', 'email', 'team', 'text'],
   Tithes: ['id', 'sunday', 'center', 'amount', 'envelopes', 'countedOn', 'countedBy', 'savedBy', 'savedAt', 'report', 'reportNote', 'cash'],
+  Income: ['id', 'date', 'account', 'fund', 'way', 'description', 'amount', 'savedBy', 'savedAt', 'report', 'reportNote'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -154,6 +155,7 @@ function googleStore() {
     readFile: function (id) { var b = DriveApp.getFileById(id).getBlob(); return { name: b.getName(), mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) }; },
 
     writeReport: function (e) { var r = writeReport(e); follow(e.date); return r; }, readReport: readReport,
+    writeIncome: function (e, before) { var r = writeIncome(e, before); follow((e || before).date); if (before) follow(before.date); return r; },
     writeTithes: function (e, before) { var r = writeTithes(e, before); follow((e || before).countedOn); return r; },
     formRows: function () {
       var sh = formSheet(store); if (!sh) { var e = new Error('Add the link of the cash disbursement sheet in Settings first.'); e.friendly = true; throw e; }
@@ -270,8 +272,8 @@ function stepTwo(sh) {
   if (head < 0) return null;
   var f = sh.getRange(1, c.amount, rows, 1).getFormulas(), end = -1; for (i = head + 1; i < rows; i++) if (/^=\s*SUM/i.test(f[i][0])) { end = i; break; }
   if (end < 0) return null;
-  var last = head, at = {}; for (i = head + 1; i < end; i++) { if (['date', 'account', 'description', 'envelopes', 'amount'].some(function (k) { return String(v[i][c[k] - 1]).trim() !== ''; })) last = i; at[plain(v[i][c.description - 1])] = { row: i + 1, amount: Number(v[i][c.amount - 1]) }; }
-  return { sheet: sh, cols: c, at: at, free: last + 1 < end ? last + 2 : 0 };
+  var last = head, at = {}, list = [], gap = 0; for (i = head + 1; i < end; i++) { list.push({ row: i + 1, date: isDate(v[i][c.date - 1]) ? Utilities.formatDate(v[i][c.date - 1], sh.getParent().getSpreadsheetTimeZone(), 'yyyy-MM-dd') : '', text: plain(v[i][c.description - 1]), amount: Number(v[i][c.amount - 1]) }); if (['date', 'account', 'description', 'envelopes', 'amount'].some(function (k) { return String(v[i][c[k] - 1]).trim() !== ''; })) last = i; else if (!gap) gap = i + 1; at[plain(v[i][c.description - 1])] = { row: i + 1, amount: Number(v[i][c.amount - 1]) }; }
+  return { sheet: sh, cols: c, at: at, rows: list, free: last + 1 < end ? last + 2 : gap };
 }
 function plain(s) { return String(s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 /* Writes, corrects or removes one count. "before" is what the app wrote earlier, if anything. */
@@ -295,6 +297,29 @@ function writeTithes(e, before) {
   }
   var note = ''; try { if (e.cash) { if (!fillCash(sh, e, /#gid=/.test(book.url))) note = '. The bills could not be filled in, because there is no empty cash count table'; } else if (before && before.cash) emptyCash(sh, before); SpreadsheetApp.flush(); } catch (err) { console.error(err.stack || err); note = '. The bills could not be filled in'; }
   return { ok: true, message: book.name + ', row ' + row + note };
+}
+
+/* Other money in, in Step 2 of the month it was received. A row the app wrote is found again by its date, description and amount. */
+function writeIncome(e, before) {
+  var part = ['date', 'account', 'description', 'envelopes', 'amount', 'fund'], old = null;
+  if (before) {
+    var was = reportFor(before.date.slice(0, 7)); if (was.ss) was.sheets.map(stepTwo).filter(Boolean).forEach(function (s) { s.rows.forEach(function (r) { if (!old && r.date === before.date && r.text === plain(before.description) && Math.abs(r.amount - before.amount) < 0.005) old = { s: s, row: r.row }; }); });
+    if (!old && was.ss) return { ok: false, message: 'The row for "' + before.description + '" was changed by hand in ' + was.name + '. Please correct it there first.' };
+  }
+  var drop = function () { if (old) { part.forEach(function (k) { old.s.sheet.getRange(old.row, old.s.cols[k]).clearContent(); }); SpreadsheetApp.flush(); } };
+  if (!e) { drop(); return { ok: true, message: '' }; }
+  var book = reportFor(e.date.slice(0, 7)); if (!book.ss) return { ok: false, message: book.message };
+  var same = old && before.date.slice(0, 7) === e.date.slice(0, 7), spot = same ? old.s : book.sheets.map(stepTwo).filter(Boolean).pop(); if (!spot) return { ok: false, message: 'Step 2 was not found in ' + book.name + '.' };
+  var sh = spot.sheet, c = spot.cols, row = same ? old.row : spot.free; if (!row) return { ok: false, message: 'Step 2 of ' + book.name + ' is full.' };
+  try {
+    sh.getRange(row, c.date).setValue(Utilities.parseDate(e.date, book.ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd')); sh.getRange(row, c.account).setValue(allowed(sh.getRange(row, c.account), e.account));
+    sh.getRange(row, c.description).setValue(/^[=+\-@]/.test(e.description) ? "'" + e.description : e.description); sh.getRange(row, c.amount).setValue(e.amount); sh.getRange(row, c.fund).setValue(allowed(sh.getRange(row, c.fund), e.fund)); SpreadsheetApp.flush();
+  } catch (err) {
+    if (!same) part.forEach(function (k) { try { sh.getRange(row, c[k]).clearContent(); } catch (x) {} });
+    console.error(err); return { ok: false, message: book.name + ' did not accept the entry: ' + err.message };
+  }
+  if (!same) drop();
+  return { ok: true, message: book.name + ', row ' + row };
 }
 
 /* The cash count tables on the right of the report: a title, a header, twelve bills and coins, and a total. */
@@ -495,6 +520,12 @@ var IkthusCore = (function () {
 
   var FUNDS = ['General Fund', 'Rob Rental', 'City Mall Rental', 'Missions', 'Reserves', 'Youth Fund', 'iWorship South', 'Ikthus Ball',
     'iKids Ministry/ Kofinos Haven', 'Church Equipments', 'Market Place', 'Youth Fund/ Kofinos North', 'iWorship North', 'BDO Bank Account'];
+
+  // Money in, spelled as in the dropdown of Step 2. Transfers and bank withdrawals only move money, so they are not here.
+  var INCOME = ['Tithes and Offering', 'Donations without Restrictions', 'Donations with Restrictions', 'Returns'];
+  var WAYS = ['Cash', 'Online', 'Check'];
+  // The report has no balance box for these funds.
+  var NO_BOX = ['BDO Bank Account', 'Ikthus Ball'];
 
   var CENTERS = ['Ikthus North (Citymall)', 'Ikthus South (Robinsons)', 'Ikthus Center (Marketplace)', 'N/A'];
   var TYPES = ['Cash Advance', 'Reimbursement'];
@@ -1024,7 +1055,7 @@ var IkthusCore = (function () {
       for (var d = from; d <= store.today(); d = addDays(d, 7)) { var left = SIDES.filter(function (c) { return !have[d + '|' + c]; }); if (left.length) out.push({ sunday: d, centers: left }); }
       return out;
     }
-    act.tithes = function (me) { need(me, 'finance'); var l = counts(); return { list: l.sort(function (a, b) { return a.sunday < b.sunday ? 1 : a.sunday > b.sunday ? -1 : a.center < b.center ? 1 : -1; }), missing: uncounted(l), from: store.setting('tithesFrom') || '' }; };
+    act.tithes = function (me) { need(me, 'finance'); var l = counts(); return { list: l.sort(function (a, b) { return a.sunday < b.sunday ? 1 : a.sunday > b.sunday ? -1 : a.center < b.center ? 1 : -1; }), missing: uncounted(l), from: store.setting('tithesFrom') || '', income: incomes().sort(function (a, b) { return a.date === b.date ? (a.savedAt < b.savedAt ? 1 : -1) : a.date < b.date ? 1 : -1; }) }; };
     function putTithes(t, before) {
       var res; try { res = store.writeTithes(t.none ? null : { sunday: t.sunday, center: t.center, amount: t.amount, envelopes: t.envelopes, countedOn: t.countedOn, cash: t.cash || null }, before); } catch (e) { res = { ok: false, message: e.message }; }
       forgetMonth(t.countedOn.slice(0, 7)); if (before) forgetMonth(before.countedOn.slice(0, 7)); return res;
@@ -1062,8 +1093,36 @@ var IkthusCore = (function () {
       store.remove('Tithes', t.id); log(me, '', 'Tithes removed, ' + t.sunday + ' ' + t.center, peso(t.amount) + ', ' + t.envelopes + ' envelopes, counted ' + t.countedOn);
       return act.tithes(me);
     };
-    function lateTithes() { counts().filter(function (t) { return t.report === 'no'; }).forEach(function (t) { var res = putTithes(t, null); store.update('Tithes', t.id, { report: res.ok ? 'yes' : 'no', reportNote: clean(res.message, 250) }); }); }
+    function lateTithes() { counts().filter(function (t) { return t.report === 'no'; }).forEach(function (t) { var res = putTithes(t, null); store.update('Tithes', t.id, { report: res.ok ? 'yes' : 'no', reportNote: clean(res.message, 250) }); });
+      incomes().filter(function (x) { return x.report === 'no'; }).forEach(function (x) { var res = putIncome(x, null); store.update('Income', x.id, { report: res.ok ? 'yes' : 'no', reportNote: clean(res.message, 250) }); }); }
     act.retryTithes = function (me) { need(me, 'finance'); lateTithes(); return act.tithes(me); };
+    /* Other money in: online tithes, donations and returned change. It is reported in the month it was received. */
+    function incomes() { return store.list('Income').map(function (x) { x.amount = Number(x.amount); return x; }); }
+    function incomeEntry(x) { return { date: x.date, account: x.account, fund: x.fund, amount: x.amount, description: x.description + (x.way !== 'Cash' && x.description.toLowerCase().indexOf(x.way.toLowerCase()) < 0 ? ' (' + x.way + ')' : '') }; }
+    function putIncome(x, before) {
+      var res; try { res = store.writeIncome(x && incomeEntry(x), before && incomeEntry(before)); } catch (e) { res = { ok: false, message: e.message }; }
+      [x, before].forEach(function (y) { if (y) forgetMonth(y.date.slice(0, 7)); }); return res;
+    }
+    act.saveIncome = function (me, p) {
+      need(me, 'finance');
+      var was = p.id ? incomes().filter(function (y) { return y.id === p.id; })[0] : null; if (p.id && !was) fail('That entry was not found.');
+      if (INCOME.indexOf(p.account) < 0) fail('Choose what kind of money it is.'); if (FUNDS.indexOf(p.fund) < 0) fail('Choose the fund it goes to.'); if (WAYS.indexOf(p.way) < 0) fail('Choose how it was received.');
+      var x = { account: p.account, fund: p.fund, way: p.way, description: clean(p.description, 200), amount: money(p.amount), date: String(p.date || '') };
+      if (!x.description) fail('Describe the money, such as who it is from or what it is for.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(x.date) || x.date > store.today()) fail('Choose the date it was received. It cannot be a future date.');
+      if (x.date < addDays(store.today(), -60) && !(was && was.date === x.date)) fail('That date is too far back. Please check it.');
+      var inReport = was && was.report === 'yes' ? was : null, res = putIncome(x, inReport); if (inReport && !res.ok) fail(res.message);
+      x.amount = String(x.amount); x.savedBy = me.name; x.savedAt = store.now(); x.report = res.ok ? 'yes' : 'no'; x.reportNote = clean(res.message, 250);
+      if (was) store.update('Income', was.id, x); else { x.id = store.uid(); store.insert('Income', x); }
+      log(me, '', was ? 'Money in changed' : 'Money in added', x.date + ', ' + x.account + ', ' + peso(x.amount) + ' to ' + x.fund + ': ' + x.description + (was ? ' (was ' + was.date + ', ' + peso(was.amount) + ' to ' + was.fund + ')' : ''));
+      return act.tithes(me);
+    };
+    act.removeIncome = function (me, p) {
+      need(me, 'finance'); var x = incomes().filter(function (y) { return y.id === p.id; })[0]; if (!x) fail('That entry was not found.');
+      if (x.report === 'yes') { var res = putIncome(null, x); if (!res.ok) fail(res.message); }
+      store.remove('Income', x.id); log(me, '', 'Money in removed', x.date + ', ' + x.account + ', ' + peso(x.amount) + ' to ' + x.fund + ': ' + x.description);
+      return act.tithes(me);
+    };
     function tithesOf(month) {
       var from = store.setting('tithesFrom'); if (!from || addDays(addMonths(month, 1) + '-01', -1) < from) return null; var all = counts(), slim = function (t) { return { sunday: t.sunday, center: t.center, amount: t.amount, envelopes: t.envelopes, countedOn: t.countedOn, none: t.none }; };
       return { sundays: sundays(month).filter(function (d) { return d >= from; }).map(function (d) { return { sunday: d, future: d > store.today(), counts: all.filter(function (t) { return t.sunday === d; }).map(slim) }; }), late: all.filter(function (t) { return !t.none && t.countedOn.slice(0, 7) === month && t.sunday.slice(0, 7) < month; }).map(slim) };
@@ -1195,5 +1254,5 @@ var IkthusCore = (function () {
     };
   }
 
-  return { DENOMINATIONS: DENOMINATIONS, create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, sundays: sundays, addMonths: addMonths, monthIn: monthIn, weekLabel: weekLabel, fullDescription: fullDescription, formFiles: formFiles, md: md, suggestAccount: suggestAccount };
+  return { INCOME: INCOME, WAYS: WAYS, NO_BOX: NO_BOX, DENOMINATIONS: DENOMINATIONS, create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, sundays: sundays, addMonths: addMonths, monthIn: monthIn, weekLabel: weekLabel, fullDescription: fullDescription, formFiles: formFiles, md: md, suggestAccount: suggestAccount };
 })();

@@ -185,3 +185,11 @@ test('tithes can be counted by bills and coins, and the release date decides the
   t = save({ amount: 50, cash: { 1000: '' } }); A.equal(t.amount, 50); A.equal(t.cash, null);
   const id = ask({ description: 'Late' }).id; go('a', 'decide', { id, approve: true }); go('f', 'makeVouchers', { ids: [id] }); A.throws(() => go('f', 'release', { ids: [id], date: '2027-01-11' }), /future/); go('f', 'release', { ids: [id], date: '2026-12-30' }); A.equal(s.report[0].date, '2026-12-30');
 });
+test('other money in goes to the chosen fund, and can be corrected and removed', () => {
+  const { s, go } = world(); const e = { account: 'Donations with Restrictions', fund: 'Missions', way: 'Online', description: 'Gift for missions', amount: '5,000', date: '2026-12-31' }, save = (o, w = 'f') => go(w, 'saveIncome', { ...e, ...o });
+  for (const w of ['r', 'a', 'm']) A.throws(() => save({}, w), /not allowed/); A.throws(() => save({ account: 'Transfers' }), /kind/); A.throws(() => save({ fund: 'x' }), /fund/); A.throws(() => save({ date: '2027-01-01' }), /future/); A.throws(() => save({ date: '2026-08-01' }), /far back/); A.throws(() => save({ amount: 0 }), /greater/); A.throws(() => save({ description: ' ' }), /Describe/);
+  let x = save().income[0]; A.deepEqual(s.other, [{ date: '2026-12-31', account: 'Donations with Restrictions', fund: 'Missions', amount: 5000, description: 'Gift for missions (Online)' }]);
+  save({ description: 'Online tithes', account: 'Tithes and Offering', fund: 'General Fund' }); A.equal(s.other[1].description, 'Online tithes');
+  save({ id: x.id, amount: 6000 }); A.equal(s.other.length, 2); A.ok(s.other.some(y => y.amount === 6000)); go('f', 'removeIncome', { id: x.id }); A.equal(s.other.length, 1);
+  s.reportFull = true; x = save({ description: 'Late' }).income.find(y => y.description === 'Late'); A.equal(x.report, 'no'); s.reportFull = false; A.ok(go('f', 'retryTithes').income.every(y => y.report === 'yes')); A.equal(s.other.length, 2);
+});

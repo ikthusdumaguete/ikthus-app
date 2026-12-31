@@ -3,7 +3,7 @@ var IkthusDemo = (function () {
   'use strict';
   function makeStore(opts) {
     opts = opts || {};
-    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [], Bills: [], BillMonths: [], Months: [], Messages: [], Tithes: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
+    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [], Bills: [], BillMonths: [], Months: [], Messages: [], Tithes: [], Income: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
     var today = opts.today || new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
     var store = {
       mails: mails, report: report, marks: marks, tables: t, reportFull: false,
@@ -21,6 +21,7 @@ var IkthusDemo = (function () {
       writeReport: function (e) { if (store.reportFull) return { ok: false, message: 'Step 3 of the report is full.' }; report.push(e); return { ok: true, message: 'Demo report' }; },
       unwriteReport: function (e) { var i = report.findIndex(function (x) { return String(x.cv) === String(e.cv); }); if (i >= 0) report.splice(i, 1); return { ok: true }; }, trashFile: function (id) { delete files[id]; }, files: files,
       markSource: function (r, s) { if (r.source) marks.push([r.source, s, r.cvNo]); },
+      writeIncome: function (e, before) { if (store.reportFull) return { ok: false, message: 'Step 2 is full.' }; if (before) { var i = store.other.findIndex(function (x) { return JSON.stringify(x) === JSON.stringify(before); }); if (i < 0) return { ok: false, message: 'Row not found.' }; store.other.splice(i, 1); } if (e) store.other.push(e); return { ok: true, message: 'Demo report' }; }, other: [],
       writeTithes: function (e, before) { if (store.reportFull) return { ok: false, message: 'Step 2 is full.' }; if (before) store.income = store.income.filter(function (x) { return x.sunday !== before.sunday || x.center !== before.center; }); if (e) store.income.push(e); return { ok: true, message: 'Demo report' }; }, income: [],
       readReport: function (m) {
         if (store.noReport) return { ok: false, message: 'There is no report for this month yet.' };
@@ -60,6 +61,7 @@ var IkthusDemo = (function () {
     core.handle('message', { id: s.tables.Requests[s.tables.Requests.length - 1].id, text: 'Which room are these cables for, and how many do we need?' }, 'approver@demo');
     core.handle('saveTithes', { countedOn: wk(3), countedBy: 'Sample counters', rows: [{ sunday: wk(4), center: 'South', amount: 21400, envelopes: 52 }, { sunday: wk(4), center: 'North', amount: 9850.5, envelopes: 19 }, { sunday: wk(3), center: 'South', amount: 18250, envelopes: 47 }, { sunday: wk(3), center: 'North', amount: 12300, envelopes: 22 }] }, 'finance@demo');
     core.handle('saveTithes', { countedOn: wk(2), countedBy: 'Sample counters', rows: [{ sunday: wk(2), center: 'South', envelopes: 41, cash: { 1000: 11, 500: 8, 100: 14, 50: 5, 20: 2, 5: 2, 0.25: 1 } }] }, 'finance@demo');
+    [['Tithes and Offering', 'General Fund', 'Online', 'Online tithes', 5000], ['Donations with Restrictions', 'iKids Ministry/ Kofinos Haven', 'Cash', 'Sample donation for kids chairs', 3500]].forEach(function (x) { core.handle('saveIncome', { account: x[0], fund: x[1], way: x[2], description: x[3], amount: x[4], date: wk(0) }, 'finance@demo'); });
     core.daily();
     return { store: s, call: function (action, payload, token) { return core.handle(action, payload, token); } };
   }

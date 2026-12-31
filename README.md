@@ -45,11 +45,13 @@ The approver, or Finance, can press **Ask a question** on any open request. The 
 
 People with the Finance role, and anyone added under **Who can see this** on the report (also in Settings), can open **Report**. It reads each month's financial report in Drive for money in, money out and what every fund has left, without counting transfers and bank movements. It also lists the monthly bills, what was released toward each, and what is still to pay. A request counts toward a bill when its description has the bill's words; Finance can change this on the request.
 
-## Sunday tithes and the yearly report file
+## Money in and the yearly report file
 
 From 2027 there is one Google Sheet a year, "<Year> Financial Report", with a tab for each month. Each month begins with the ending balances of the month before. The next year's file is made by itself in December, and January keeps following December's ending balances until someone types another amount there.
 
-Finance enters the total and the envelopes of each Sunday under **Tithes**, for South and North. Several Sundays can be counted together. Counting by bills and coins fills in the cash count table of that Sunday and adds up the total. The count goes into Step 2 of the month in which it was counted, and the description says which Sunday it is from, so a finished month never changes. The Report screen also shows the tithes by Sunday.
+Finance enters the total and the envelopes of each Sunday under **Money in**, for South and North. Several Sundays can be counted together. Counting by bills and coins fills in the cash count table of that Sunday and adds up the total. The count goes into Step 2 of the month in which it was counted, and the description says which Sunday it is from, so a finished month never changes. The Report screen also shows the tithes by Sunday.
+
+**Other money in** is for online tithes, donations and returned change. Finance chooses the kind and the fund, as in Step 2 of the report, and it goes into the month it was received. Transfers and bank withdrawals are still typed in the sheet, because they need both a money-in and a money-out row.
 
 ## Deleting a request
 
