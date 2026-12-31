@@ -219,7 +219,7 @@ function writeReport(e) {
     cells.forEach(function (cell) { try { cell.clearContent(); } catch (x) {} });
     console.error(err); return { ok: false, message: name + ' did not accept the row: ' + err.message };
   }
-  return { ok: true, message: name + ', ' + sh.getName() + ', row ' + row };
+  return { ok: true, message: name + (book.sheets.length > 1 ? ', ' + sh.getName() : '') + ', row ' + row };
 }
 /* Finds a month's report: its tab in "<Year> Financial Report", or its own file for 2026 and earlier. */
 var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
