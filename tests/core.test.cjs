@@ -105,3 +105,32 @@ test('Google Form requests come in by themselves, once, without emailing people 
   A.throws(() => go('a', 'decide', { id: snack.id, approve: true }), /amount/); go('a', 'decide', { id: snack.id, approve: true, amount: '1,200' }); A.equal(get(snack.id).amount, '1200'); go('a', 'decide', { id: rent.id, approve: true, amount: '5' }); A.equal(get(rent.id).amount, '243500');
   go('f', 'makeVouchers', { ids: [snack.id, rent.id] }); go('f', 'release', { ids: [snack.id] }); A.ok(!s.mails.some(m => m.to.includes('lia@x.co'))); A.deepEqual(s.marks.at(-1).slice(0, 2), ['c', 'DISBURSED']);
 });
+test('an account with a passcode needs it as well as the email code', () => {
+  const { s, c, go } = world(), other = (c.handle('requestCode', { email: 'f@x.co' }), c.handle('signIn', { email: 'f@x.co', code: '123456' }).token);
+  for (const bad of ['', '12345', '111111', '123456']) A.throws(() => go('f', 'setPasscode', { next: bad })); go('f', 'setPasscode', { next: 'blue-Fish7' });
+  A.throws(() => c.handle('load', {}, other), /sign in/, 'others are signed out'); A.equal(go('f', 'load').me.hasPass, true); A.ok(!JSON.stringify(s.tables.People).includes('blue-Fish7')); A.ok(!JSON.stringify(go('m', 'settings')).includes(s.tables.People[2].pass));
+  c.handle('requestCode', { email: 'f@x.co' }); A.deepEqual(c.handle('signIn', { email: 'f@x.co', code: '123456' }), { needsPass: true }); A.throws(() => c.handle('signIn', { email: 'f@x.co', code: '123456', passcode: 'nope' }), /not correct/);
+  const t = c.handle('signIn', { email: 'f@x.co', code: '123456', passcode: 'blue-Fish7' }).token; A.ok(c.handle('load', {}, t).me); A.throws(() => c.handle('setPasscode', { next: 'another1', current: 'x' }, t), /not correct/);
+  c.handle('requestCode', { email: 'f@x.co' }); for (let i = 0; i < 4; i++) A.throws(() => c.handle('signIn', { email: 'f@x.co', code: '123456', passcode: 'nope' })); A.throws(() => c.handle('signIn', { email: 'f@x.co', code: '123456', passcode: 'blue-Fish7' }), /Too many/);
+  c.handle('requestCode', { email: 'r@x.co' }); A.ok(c.handle('signIn', { email: 'r@x.co', code: '123456' }).token, 'others need only the code');
+});
+test('the report counts bills, Sundays, releases and skipped weeks', () => {
+  const { s, c, go, ask, get } = world(); s.day = '2027-01-05'; s.setSetting('billsFrom', '2027-01');
+  [['gas', 2000, 'week', 'gasoline allowance, gas allowance'], ['house', 9000, 'month', 'housing'], ['mp', 40000, 'month', 'marketplace rental'], ['cin', 11000, 'sunday', 'robinson cinema'], ['sto', 2500, 'month', 'robinson storage']].forEach(b => s.insert('Bills', { id: b[0], name: b[0], amount: String(b[1]), per: b[2], words: b[3], active: 'yes' }));
+  const line = (id, m = '2027-01') => go('f', 'money', { month: m }).bills.find(b => b.id === id);
+  A.equal(IkthusCore.sundays('2027-01').length, 5); A.equal(line('cin').due, 55000); A.equal(line('cin', '2027-02').due, 44000); A.equal(line('gas').due, 10000); A.equal(line('house').due, 9000); A.equal(go('f', 'money', { month: '2026-12' }).bills, null);
+  const pay = (d, a, o) => { const r = ask({ description: d, amount: a, activityDate: '2027-01-05', ...o }); go('a', 'decide', { id: r.id, approve: true }); return r.id; }, rel = id => { go('f', 'makeVouchers', { ids: [id] }); go('f', 'release', { ids: [id] }); };
+  const both = pay('Robinsons Cinema & Storage Rental January 2027', 57500); A.deepEqual(go('f', 'load').requests[0].bills.map(b => [b.bill, b.amount]), [['sto', 2500], ['cin', 55000]]); A.equal(line('cin').open, 55000); A.equal(line('cin').left, 55000); rel(both); A.equal(line('cin').left, 0); A.equal(line('sto').paid, 2500);
+  const cusa = pay('Marketplace CUSA', 7112); A.deepEqual(go('f', 'load').requests.find(r => r.id === cusa).bills, []); const old = pay('Robinsons Cinema & Storage Rental (June 2026-October 2026)', 243500); A.deepEqual(go('f', 'load').requests.find(r => r.id === old).bills, []);
+  const g = pay('Gasoline Allowance', 4000); rel(g); A.equal(line('gas').left, 6000); const feb = pay('Housing for February', 9000); A.equal(line('house').open, 0); A.equal(line('house', '2027-02').open, 9000);
+  go('f', 'setBills', { id: feb, month: '2027-01', parts: [{ bill: 'house', amount: 9000 }] }); A.equal(line('house').open, 9000); A.throws(() => go('f', 'setBills', { id: feb, month: '2027-01', parts: [{ bill: 'house', amount: 9001 }] }), /more than/);
+  go('f', 'saveBillMonth', { id: 'cin', month: '2027-01', due: '44000', paid: '', note: 'one Sunday off' }); A.equal(line('cin').due, 44000); go('f', 'saveBillMonth', { id: 'mp', month: '2027-01', due: '', paid: '40,000' }); A.equal(line('mp').left, 0);
+  const at = { side: 'Operation', area: 'Worship', unit: 'Worship Admin', name: 'Mall', payee: 'L', amount: 6000, per: 'sunday', account: 'Worship | Rental Expense', fund: 'General Fund', nextDate: '2027-01-10', lead: 7, active: true }; go('m', 'saveAutomatic', at);
+  const auto = () => go('f', 'money', { month: '2027-01' }).bills.find(b => b.auto); A.equal(auto().due, 24000, 'starts Jan 10'); const v = s.list('Requests').find(r => r.auto); go('f', 'week', { id: v.id, add: true }); go('f', 'week', { id: v.id, skip: '2027-01-10' }); A.equal(auto().due, 18000); rel(v.id); A.equal(auto().left, 12000);
+});
+test('only finance and people given access see the report', () => {
+  const { s, go, ask } = world(); ask(); for (const w of ['r', 'a', 'm']) A.throws(() => go(w, 'money', {}), /not allowed/); go('m', 'savePerson', { email: 'r@x.co', name: 'R', roles: ['reports'] });
+  s.insert('People', { id: 'v', email: 'v@x.co', name: 'V', roles: 'reports' }); s.insert('Sessions', { id: s.hash('v@x.co'), email: 'v@x.co', expires: '9e15' });
+  const d = go('v', 'money', {}); A.ok(d.report.ok); A.equal(d.editable, false); A.deepEqual(d.waiting.list, []); A.equal(d.waiting.count, 1); A.equal(go('v', 'load').requests.length, 0, 'the report role does not open requests'); A.throws(() => go('v', 'saveBill', { name: 'x', amount: 1 }), /not allowed/);
+});
+test('months are read from the words in a request', () => { const f = IkthusCore.monthIn; A.equal(f('Marketplace rental', '2027-01-05'), ''); A.equal(f('Rental for March', '2027-01-05'), '2027-03'); A.equal(f('Dec 27-Jan 2', '2027-01-05'), '2026-12'); A.equal(f('May 2026', '2027-01-05'), '2026-05'); });

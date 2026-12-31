@@ -37,6 +37,14 @@ Until step 5, the website runs as a demo with sample data.
 
 The report must be a Google Sheet named like `January 2027 Financial Report`, with the usual Step 3 table. If it is missing or Step 3 is full, the release still goes through, and Finance sees a notice with a **Try again** button. The app never adds rows, because the fund boxes sit beside the table.
 
+## Monthly report
+
+People with the Finance role, and anyone given "See the monthly money report" in Settings, can open **Report**. It reads each month's financial report in Drive for money in, money out and what every fund has left, without counting transfers and bank movements. It also lists the monthly bills, what was released toward each, and what is still to pay. A request counts toward a bill when its description has the bill's words; Finance can change this on the request.
+
+## Protecting a shared email
+
+An account can add a passcode in Settings. Signing in then needs the emailed code and the passcode, and the sign-in lasts one day. If it is forgotten, run `resetPasscode` in the Google script. Anyone who can open the Google account itself can still open the database and reports in Drive, so keep that password private too.
+
 ## Good to know
 
 - Requests sent with the old Google Form arrive for approval by themselves. Their row is marked DISBURSED, with the CV number, when Finance releases them. People get emails from the app only after they have signed in once.

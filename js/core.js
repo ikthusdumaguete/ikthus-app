@@ -77,7 +77,7 @@ var IkthusCore = (function () {
   }
 
   var STATUS = { pending: 'Waiting for approval', approved: 'With Finance', voucher: 'Voucher ready', released: 'Released', declined: 'Declined', cancelled: 'Cancelled' };
-  var ROLES = ['approver', 'finance', 'admin'];
+  var ROLES = ['approver', 'finance', 'admin', 'reports'];
   var EDITABLE_SETTINGS = ['preparedBy', 'preparedTitle', 'requestsSheet', 'nextCv'];
   var MAX_FILE = 5 * 1024 * 1024;
 
@@ -100,6 +100,17 @@ var IkthusCore = (function () {
     if (/^\s*(ikthus\s+)?(north|south)\b\s*[:\-]/i.test(d)) return d; // the requester already wrote it
     var unit = r.unit || r.area, said = d.toLowerCase().indexOf(unit.toLowerCase()) === 0;
     return center + ': ' + (said ? '' : unit + ' - ') + d;
+  }
+
+  function sundays(month) { var out = [], d = month + '-01'; while (new Date(d + 'T00:00:00Z').getUTCDay() !== 0) d = addDays(d, 1); while (d.slice(0, 7) === month) { out.push(d); d = addDays(d, 7); } return out; }
+  function addMonths(month, n) { var i = Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1 + n; return Math.floor(i / 12) + '-' + ('0' + (i % 12 + 1)).slice(-2); }
+  /* The month a description talks about, such as "Rental for January 2027" or "Jan 3-9". */
+  function monthIn(text, near) {
+    var m = String(text).toLowerCase().match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\b/); if (!m) return '';
+    var n = ('0' + (MONTHS.map(function (x) { return x.toLowerCase(); }).indexOf(m[1]) + 1)).slice(-2), y = String(text).match(/\b20\d\d\b/);
+    if (y) return y[0] + '-' + n;
+    var base = Number(near.slice(0, 4)), at = Number(near.slice(0, 4)) * 12 + Number(near.slice(5, 7));
+    return [base - 1, base, base + 1].map(function (v) { return [Math.abs(v * 12 + Number(n) - at), v + '-' + n]; }).sort(function (a, b) { return a[0] - b[0]; })[0][1];
   }
 
   function fail(msg) { var e = new Error(msg); e.friendly = true; throw e; }
@@ -143,10 +154,11 @@ var IkthusCore = (function () {
       return l;
     }
     function keepFiles(id, l) { return l.map(function (f) { return store.saveFile({ name: id + ' ' + clean(f.name, 80), mime: f.mime, data: f.data }); }); }
-    function sees(me, r) { return r.email === me.email || me.roles.length > 0; }
+    function sees(me, r) { return r.email === me.email || ['approver', 'finance', 'admin'].some(function (x) { return me.roles.indexOf(x) >= 0; }); }
     function view(r) {
       var o = {}; Object.keys(r).forEach(function (k) { o[k] = r[k]; });
       ['amount', 'actual', 'returned'].forEach(function (k) { o[k] = o[k] === '' || o[k] == null ? null : Number(o[k]); });
+      if (!r.auto) { o.billsSet = !!r.bills; o.bills = allocations(r); }
       ['files', 'weeks'].forEach(function (k) { try { o[k] = JSON.parse(r[k] || '[]'); } catch (e) { o[k] = []; } });
       return o;
     }
@@ -185,17 +197,42 @@ var IkthusCore = (function () {
         var name = clean(p.name, 80); if (!name) fail('Please enter your full name.');
         store.insert('People', { id: store.uid(), email: email, name: name, roles: '', createdAt: store.now() });
       }
+      if (known && known.pass) {
+        if (!p.passcode) return { needsPass: true };
+        checkPass(known, p.passcode);
+      }
       store.cacheRemove('code_' + email);
       var token = store.token();
-      store.insert('Sessions', { id: store.hash(token), email: email, expires: String(store.time() + 30 * 864e5) });
+      // An account with a passcode stays signed in for one day, others for 30.
+      store.insert('Sessions', { id: store.hash(token), email: email, expires: String(store.time() + (known && known.pass ? 1 : 30) * 864e5) });
       return { token: token };
     };
+    function scramble(pass, salt) { var h = salt + pass; for (var i = 0; i < 300; i++) h = store.hash(h + salt); return h; }
+    function checkPass(who, pass) {
+      var key = 'pass_' + who.email, bad = Number(store.cacheGet(key) || 0), part = who.pass.split('$');
+      if (bad >= 5) fail('Too many wrong passcodes. Please try again in an hour.');
+      if (scramble(String(pass), part[0]) !== part[1]) { store.cachePut(key, String(bad + 1), 3600); fail('That passcode is not correct.'); }
+      store.cacheRemove(key);
+    }
     function authenticate(token) {
       var s = token && store.list('Sessions').filter(function (x) { return x.id === store.hash(token); })[0];
       if (!s || Number(s.expires) < store.time()) { var e = new Error('Please sign in again.'); e.friendly = true; e.signIn = true; throw e; }
       var p = person(s.email); if (!p) fail('Your account is no longer active.');
-      return { email: p.email, name: p.name, roles: rolesOf(p.email) };
+      return { email: p.email, name: p.name, roles: rolesOf(p.email), hasPass: !!p.pass };
     }
+    // Setting a passcode signs this account out everywhere else, in case someone is already in.
+    act.setPasscode = function (me, p, token) {
+      var who = person(me.email), next = String(p.next || '');
+      if (who.pass) checkPass(who, p.current || '');
+      if (next.length < 6 || next.length > 60) fail('Use at least 6 characters.');
+      if (/^(.)\1+$/.test(next) || '01234567890'.indexOf(next) >= 0 || next.toLowerCase() === me.email.split('@')[0]) fail('That passcode is too easy to guess.');
+      var salt = store.token().slice(0, 16); store.update('People', who.id, { pass: salt + '$' + scramble(next, salt) });
+      var mine = store.hash(token);
+      store.list('Sessions').filter(function (s) { return s.email === me.email && s.id !== mine; }).forEach(function (s) { store.remove('Sessions', s.id); });
+      store.update('Sessions', mine, { expires: String(store.time() + 864e5) });
+      log(me, '', who.pass ? 'Passcode changed' : 'Passcode added', me.email);
+      me.hasPass = true; return snapshot(me);
+    };
     act.signOut = function (me, p, token) { store.remove('Sessions', store.hash(token)); return {}; };
     act.load = function (me) { return snapshot(me); };
 
@@ -299,6 +336,7 @@ var IkthusCore = (function () {
       try { res = store.writeReport({ date: r.releasedOn, cv: r.cvNo, account: r.account, description: fullDescription(r), amount: Number(r.amount), fund: r.fund }); }
       catch (e) { res = { ok: false, message: e.message }; }
       store.update('Requests', r.id, { report: res.ok ? 'yes' : 'no', reportNote: clean(res.message, 200) });
+      if (res.ok) forgetMonth(r.releasedOn.slice(0, 7));
       return res.ok;
     }
     act.release = function (me, p) {
@@ -307,7 +345,7 @@ var IkthusCore = (function () {
       if (!rows.length) fail('Choose at least one voucher.');
       rows.forEach(function (r) { if (r.status !== 'voucher') fail(r.id + ' has no voucher yet, or was already released.'); });
       rows.forEach(function (r) {
-        store.update('Requests', r.id, { status: 'released', releasedOn: store.today(), releasedBy: me.name });
+        store.update('Requests', r.id, { status: 'released', releasedOn: store.today(), releasedBy: me.name, bills: r.auto ? '' : JSON.stringify(allocations(r)) });
         log(me, r.id, 'Released, CV ' + r.cvNo);
         var now = find(r.id); toReport(now); store.markSource(now, 'DISBURSED');
         tellRequester(r, 'Released: ' + r.id, ['Finance released your request under CV ' + r.cvNo + '.'].concat(brief(r), r.type === 'Cash Advance' && !r.auto ? ['Please keep your receipts and return them to Finance with any change.'] : []));
@@ -385,6 +423,88 @@ var IkthusCore = (function () {
       daily();
       return act.settings(me);
     };
+
+    /* Monthly bills. Each request is matched to a bill by the words in its description, and Finance can change that. */
+    function bills() { return store.list('Bills').filter(function (b) { return b.active !== 'no'; }); }
+    function dueFor(b, month) { return Math.round(Number(b.amount) * (b.per === 'month' ? 1 : sundays(month).length) * 100) / 100; }
+    function allocations(r) {
+      if (r.auto) { var w = JSON.parse(r.weeks || '[]'); return w.map(function (d) { return { bill: 'auto:' + r.auto, month: d.slice(0, 7), amount: Number(r.amount) / w.length }; }); }
+      if (r.bills) { try { return JSON.parse(r.bills); } catch (e) { return []; } }
+      var from = store.setting('billsFrom'), text = String(r.description || '').toLowerCase(), day = r.activityDate || String(r.createdAt || '').slice(0, 10); if (!from || !day) return [];
+      var month = monthIn(text, day) || day.slice(0, 7); if (month < from) return [];
+      var hit = bills().filter(function (b) { return String(b.words || '').toLowerCase().split(',').some(function (ph) { var ws = ph.trim().split(/\s+/).filter(Boolean); return ws.length && ws.every(function (x) { return text.indexOf(x) >= 0; }); }); });
+      hit.sort(function (a, b) { return (a.per === 'month' ? 0 : 1) - (b.per === 'month' ? 0 : 1); });
+      var left = Number(r.amount) || 0;
+      return hit.map(function (b, i) { var n = i === hit.length - 1 ? left : Math.min(left, dueFor(b, month)); left = Math.round((left - n) * 100) / 100; return { bill: b.id, month: month, amount: n }; }).filter(function (x) { return x.amount > 0; });
+    }
+    function billLines(month) {
+      var from = store.setting('billsFrom'); if (!from || month < from) return null;
+      var all = store.list('Requests').filter(function (r) { return ['declined', 'cancelled'].indexOf(r.status) < 0; }), changes = {}, got = {};
+      store.list('BillMonths').forEach(function (c) { changes[c.id] = c; });
+      all.forEach(function (r) { allocations(r).forEach(function (a) { if (a.month !== month) return; var g = got[a.bill] = got[a.bill] || { paid: 0, open: 0, state: '' }; if (r.status === 'released') g.paid += a.amount; else { g.open += a.amount; g.state = r.status; } }); });
+      var line = function (id, name, amount, per, due, count) {
+        var g = got[id] || { paid: 0, open: 0, state: '' }, c = changes[id + '|' + month] || {}, d = c.due !== undefined && c.due !== '' ? Number(c.due) : due, paid = Math.round((g.paid + Number(c.paid || 0)) * 100) / 100;
+        return { id: id, name: name, amount: Number(amount), per: per, count: count, due: d, usual: due, paid: paid, outside: Number(c.paid || 0), note: c.note || '', open: Math.round(g.open * 100) / 100, state: g.state, left: Math.max(0, Math.round((d - paid) * 100) / 100), auto: id.indexOf('auto:') === 0 };
+      };
+      var autos = store.list('Automatic').map(function (a) {
+        // Skipped Sundays are not owed, so only dates on a voucher, or still to come, are counted.
+        var on = {}; all.forEach(function (r) { if (r.auto === a.id) JSON.parse(r.weeks || '[]').forEach(function (d) { on[d] = 1; }); });
+        var n = sundays(month).filter(function (d) { return on[d] || (a.active === 'yes' && d >= a.nextDate); }).length;
+        return line('auto:' + a.id, a.name, a.amount, a.per, n * Number(a.amount), n);
+      }).filter(function (l) { return l.due || l.paid; });
+      return bills().map(function (b) { return line(b.id, b.name, b.amount, b.per, dueFor(b, month), b.per === 'month' ? 1 : sundays(month).length); }).concat(autos);
+    }
+    act.setBills = function (me, p) {
+      need(me, 'finance');
+      var r = find(p.id); if (r.auto) fail('Automatic payments are matched by their dates.');
+      if (!/^\d{4}-\d{2}$/.test(p.month || '')) fail('Choose a month.');
+      var ids = bills().map(function (b) { return b.id; }), parts = (p.parts || []).filter(function (x) { return ids.indexOf(x.bill) >= 0 && String(x.amount).trim() !== '' && Number(String(x.amount).replace(/,/g, '')) !== 0; }).map(function (x) { return { bill: x.bill, month: p.month, amount: money(x.amount) }; });
+      if (parts.reduce(function (a, x) { return a + x.amount; }, 0) > Number(r.amount) + 0.001) fail('That is more than the request, which is ' + peso(r.amount) + '.');
+      store.update('Requests', r.id, { bills: JSON.stringify(parts) }); log(me, r.id, 'Monthly bill changed');
+      return snapshot(me);
+    };
+    act.saveBill = function (me, p) {
+      need(me, 'finance');
+      var b = { name: clean(p.name, 80), amount: String(money(p.amount)), per: ['month', 'week', 'sunday'].indexOf(p.per) >= 0 ? p.per : 'month', words: clean(p.words, 200), active: p.active === false ? 'no' : 'yes' };
+      if (!b.name) fail('Enter the name of the bill.'); if (!b.words) b.words = b.name;
+      var old = store.list('Bills').filter(function (x) { return x.id === p.id; })[0];
+      if (old) store.update('Bills', old.id, b); else { b.id = store.uid(); store.insert('Bills', b); }
+      if (!store.setting('billsFrom')) store.setSetting('billsFrom', store.today().slice(0, 7));
+      log(me, '', 'Monthly bill ' + (old ? 'changed' : 'added'), b.name + ', ' + peso(b.amount));
+      return moneyFor(me, p.month);
+    };
+    act.saveBillMonth = function (me, p) {
+      need(me, 'finance');
+      var num = function (v) { v = String(v == null ? '' : v).replace(/[,\s]/g, ''); if (v === '') return ''; if (!isFinite(v) || Number(v) < 0) fail('Enter a valid amount.'); return String(Math.round(Number(v) * 100) / 100); };
+      if (!/^\d{4}-\d{2}$/.test(p.month || '')) fail('Choose a month.'); if (!(billLines(p.month) || []).some(function (l) { return l.id === p.id; })) fail('That bill was not found.');
+      var id = p.id + '|' + p.month, c = { due: num(p.due), paid: num(p.paid), note: clean(p.note, 200) }, old = store.list('BillMonths').some(function (x) { return x.id === id; });
+      if (old) store.update('BillMonths', id, c); else store.insert('BillMonths', Object.assign({ id: id }, c));
+      log(me, '', 'Bill changed for ' + p.month, p.id + ' due ' + c.due + ' paid outside ' + c.paid + ' ' + c.note);
+      return moneyFor(me, p.month);
+    };
+
+    /* Monthly money report, read from the financial reports in Drive */
+    function needReport(me) { if (me.roles.indexOf('finance') < 0 && me.roles.indexOf('reports') < 0) fail('Your account is not allowed to see this report.'); }
+    function forgetMonth(m) { if (store.list('Months').some(function (x) { return x.id === m; })) store.remove('Months', m); }
+    function readMonth(month, force) {
+      var row = store.list('Months').filter(function (x) { return x.id === month; })[0], recent = month >= addMonths(store.today().slice(0, 7), -1);
+      if (row && !force && (!recent || store.time() - Number(row.readAt) < 10 * 6e4)) return JSON.parse(row.data);
+      var data = store.readReport(month); if (!data.ok) return data;
+      data.readAt = store.time();
+      store.lock(function () { forgetMonth(month); store.insert('Months', { id: month, readAt: String(data.readAt), data: JSON.stringify(data) }); });
+      return data;
+    }
+    function moneyFor(me, month, force) {
+      var now = store.today().slice(0, 7); if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month || '')) month = now;
+      var fin = me.roles.indexOf('finance') >= 0, rep = readMonth(month, force), lines = billLines(month);
+      if (!fin) { rep = Object.assign({}, rep); delete rep.url; }
+      var waiting = store.list('Requests').filter(function (r) { return ['pending', 'approved', 'voucher'].indexOf(r.status) >= 0 && !allocations(r).length; });
+      return { month: month, report: rep, bills: lines, billsFrom: store.setting('billsFrom') || '', sundays: sundays(month).length,
+        waiting: { count: waiting.length, total: waiting.reduce(function (a, r) { return a + Number(r.amount); }, 0), list: fin ? waiting.map(function (r) { return { id: r.id, payee: r.payee, description: r.description, amount: Number(r.amount), status: r.status }; }) : [] },
+        year: store.list('Months').filter(function (x) { return x.id.slice(0, 4) === month.slice(0, 4); }).map(function (x) { var d = JSON.parse(x.data); return { month: x.id, money_in: d.money_in, money_out: d.money_out, general: d.general, remaining: d.remaining }; }).sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
+        editable: fin, billList: fin ? store.list('Bills') : [] };
+    }
+    act.money = function (me, p) { needReport(me); return moneyFor(me, p.month, !!p.refresh); };
 
     /* Details */
     act.history = function (me, p) { if (!sees(me, find(p.id))) fail('You cannot open this request.'); return store.list('Log').filter(function (l) { return l.requestId === p.id; }); };
@@ -464,7 +584,7 @@ var IkthusCore = (function () {
       return act.settings(me);
     };
 
-    var READS = ['load', 'history', 'file', 'formRows', 'settings'];
+    var READS = ['load', 'history', 'file', 'formRows', 'settings', 'money'];
     return {
       daily: function () { return store.lock(daily); }, fromForm: function () { return store.lock(fromForm); },
       handle: function (action, payload, token) {
@@ -477,6 +597,6 @@ var IkthusCore = (function () {
     };
   }
 
-  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, weekLabel: weekLabel, fullDescription: fullDescription, md: md, suggestAccount: suggestAccount };
+  return { create: create, ORG: ORG, ACCOUNTS: ACCOUNTS, FUNDS: FUNDS, CENTERS: CENTERS, TYPES: TYPES, KINDS: KINDS, STATUS: STATUS, kindsFor: kindsFor, sundays: sundays, addMonths: addMonths, monthIn: monthIn, weekLabel: weekLabel, fullDescription: fullDescription, md: md, suggestAccount: suggestAccount };
 })();
 if (typeof module !== 'undefined') module.exports = IkthusCore;

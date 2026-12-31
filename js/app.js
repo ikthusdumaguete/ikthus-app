@@ -7,7 +7,7 @@ var Ikthus = (function () {
   var LOGO = '<svg class="mark" viewBox="476 426 984 1082" fill="currentColor" aria-hidden="true"><path d="M720 426H1214A246 246 0 0 1 1460 672V690A50 50 0 0 1 1397 738C1165 675 935 705 735 842C690 873 636 930 588 985C560 973 515 954 476 935V672A246 246 0 0 1 720 426Z"/><path d="M678 1025C828 812 1120 712 1380 817A38 38 0 0 1 1394 878C1220 1090 915 1148 678 1025Z"/><path d="M476 1033L528 1061L476 1141Z"/><path d="M606 1096C800 1190 1115 1210 1380 1005A49 49 0 0 1 1460 1044V1262A246 246 0 0 1 1214 1508H680A204 204 0 0 1 476 1305Z"/></svg>';
   var ICON = {
     home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', plus: 'M12 5v14M5 12h14', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', check: 'M5 12.5l4.5 4.5L19 7.5',
-    cash: 'M3 7h18v10H3zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5M6.5 12h.01M17.5 12h.01', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', clip: 'M19 11l-7.5 7.5a4.5 4.5 0 01-6.4-6.4L13 4.300a3 3 0 014.300 4.300L9.500 16.400a1.500 1.500 0 01-2.100-2.100L14 7.700', out: 'M10 5H5v14h5M14 8l4 4-4 4M18 12H9', camera: 'M4 8h4l1.500-2.500h5L16 8h4v11H4zM12 10a3.200 3.200 0 100 6.400 3.200 3.200 0 000-6.400', upload: 'M12 16V5M7.500 9.500L12 5l4.500 4.500M5 15v4h14v-4'
+    cash: 'M3 7h18v10H3zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5M6.5 12h.01M17.5 12h.01', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', clip: 'M19 11l-7.5 7.5a4.5 4.5 0 01-6.4-6.4L13 4.300a3 3 0 014.300 4.300L9.500 16.400a1.500 1.500 0 01-2.100-2.100L14 7.700', chart: 'M4 20h16M7 16v-5M12 16V6M17 16v-8', out: 'M10 5H5v14h5M14 8l4 4-4 4M18 12H9', camera: 'M4 8h4l1.500-2.500h5L16 8h4v11H4zM12 10a3.200 3.200 0 100 6.400 3.200 3.200 0 000-6.400', upload: 'M12 16V5M7.500 9.500L12 5l4.500 4.500M5 15v4h14v-4'
   };
   function icon(n) { return '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + ICON[n] + '"/></svg>'; }
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
@@ -44,8 +44,9 @@ var Ikthus = (function () {
 
   function loginScreen() {
     var L = S.login;
-    return '<main class="login"><section class="brand">' + LOGO + '<p>Ikthus</p></section><form class="card" data-form="login"><h1>' + (L.step === 'email' ? 'Sign in' : 'Check your email') + '</h1>' +
+    return '<main class="login"><section class="brand">' + LOGO + '<p>Ikthus</p></section><form class="card" data-form="login"><h1>' + (L.step === 'email' ? 'Sign in' : L.step === 'pass' ? 'Enter your passcode' : 'Check your email') + '</h1>' +
       (L.step === 'email' ? '<p class="soft">Enter your email and we will send you a code. There is no password to remember.</p><label>Email<input name="email" type="email" autocomplete="email" required value="' + esc(L.email) + '"></label><button class="btn main">Send my code</button>'
+        : L.step === 'pass' ? '<p class="soft">This account needs its passcode as well as the email code.</p><label>Passcode<input name="passcode" type="password" autocomplete="current-password" required></label><button class="btn main">Sign in</button><button type="button" class="btn link" data-act="loginBack">Use another email</button>'
         : '<p class="soft">We sent a 6-digit code to ' + esc(L.email) + '.</p>' + (L.needsName ? '<label>Your full name<input name="name" autocomplete="name" required maxlength="80"></label>' : '') + '<label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button class="btn main">Sign in</button><button type="button" class="btn link" data-act="loginBack">Use another email</button>') + '</form></main>';
   }
   function home() {
@@ -68,7 +69,8 @@ var Ikthus = (function () {
   var forms = {
     login: function (f) {
       if (S.login.step === 'email') return call('requestCode', { email: f.email.value }, function (d) { S.login = { step: 'code', email: d.email, needsName: d.needsName }; render(); });
-      call('signIn', { email: S.login.email, code: f.code.value, name: f.name && f.name.value ? f.name.value : '' }, function (d) { keep('ikthus_token', d.token); call('load', {}); });
+      var L = S.login, code = L.step === 'pass' ? L.code : f.code.value;
+      call('signIn', { email: L.email, code: code, passcode: L.step === 'pass' ? f.passcode.value : '', name: f.name && f.name.value ? f.name.value : '' }, function (d) { if (d.needsPass) { S.login = { step: 'pass', email: L.email, code: code }; return render(); } S.login = { step: 'email' }; keep('ikthus_token', d.token); call('load', {}); });
     }
   };
 

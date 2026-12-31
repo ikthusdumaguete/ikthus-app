@@ -3,7 +3,7 @@ var IkthusDemo = (function () {
   'use strict';
   function makeStore(opts) {
     opts = opts || {};
-    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
+    var t = { People: [], Requests: [], Log: [], Sessions: [], Automatic: [], Bills: [], BillMonths: [], Months: [] }, cache = {}, set = {}, files = {}, n = 0, mails = [], report = [], marks = [];
     var today = opts.today || new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
     var store = {
       mails: mails, report: report, marks: marks, tables: t, reportFull: false,
@@ -13,13 +13,18 @@ var IkthusDemo = (function () {
       update: function (k, id, c) { Object.assign(t[k].filter(function (r) { return r.id === id; })[0], c); },
       remove: function (k, id) { t[k] = t[k].filter(function (r) { return r.id !== id; }); },
       now: function () { return new Date().toISOString(); }, time: function () { return Date.now(); }, today: function () { return store.day || today; },
-      uid: function () { return 'u' + (++n); }, token: function () { return 'token-' + (++n); }, code: function () { return '123456'; }, hash: function (s) { return 'h:' + s; },
+      uid: function () { return 'u' + (++n); }, token: function () { return 'token-' + (++n); }, code: function () { return '123456'; }, hash: function (s) { var a = 5381, b = 52711; for (var i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 2654435761); b = Math.imul(b ^ s.charCodeAt(i), 1597334677); } return 'h' + (a >>> 0).toString(36) + (b >>> 0).toString(36); },
       setting: function (k) { return set[k]; }, setSetting: function (k, v) { set[k] = v; },
       cacheGet: function (k) { return cache[k]; }, cachePut: function (k, v) { cache[k] = v; }, cacheRemove: function (k) { delete cache[k]; },
       mail: function (to, s, l) { mails.push({ to: to, subject: s, lines: l }); }, sendCode: function (to) { mails.push({ to: [to], subject: 'code' }); },
       saveFile: function (f) { var id = 'f' + (++n); files[id] = f; return { id: id, name: f.name }; }, readFile: function (id) { return files[id]; },
       writeReport: function (e) { if (store.reportFull) return { ok: false, message: 'Step 3 of the report is full.' }; report.push(e); return { ok: true, message: 'Demo report' }; },
       markSource: function (r, s) { if (r.source) marks.push([r.source, s, r.cvNo]); },
+      readReport: function (m) {
+        if (store.noReport) return { ok: false, message: 'There is no report for this month yet.' };
+        var out = report.filter(function (e) { return e.date.slice(0, 7) === m; }).reduce(function (a, e) { return a + e.amount; }, 0), k = Number(m.slice(5)), inn = 90000 + k * 7300, old = 60000 + k * 5100;
+        return { ok: true, name: 'Demo report', money_in: inn, money_out: old + out, general: 95000 + inn - old - out, remaining: 160500 + inn - old - out, funds: [{ name: 'General Fund', end: 95000 + inn - old - out }, { name: 'Missions', end: 16500 }, { name: 'Church Equipments', end: 38000 }, { name: 'Reserves', end: 11000 }], inBy: [{ name: 'Tithes and Offering', amount: inn }], outBy: [{ name: 'Other expenses', amount: old + out }] };
+      },
       formRows: function () { return store.form || []; }
     };
     return store;
@@ -28,7 +33,8 @@ var IkthusDemo = (function () {
     var s = makeStore(), core = IkthusCore.create(s), ppl = [
       ['requester@demo', 'Sample Requester', ''], ['approver@demo', 'Governance Approver', 'approver'], ['finance@demo', 'Finance Officer', 'finance'], ['admin@demo', 'App Admin', 'admin']];
     ppl.forEach(function (p, i) { s.insert('People', { id: 'p' + i, email: p[0], name: p[1], roles: p[2] }); s.insert('Sessions', { id: s.hash(p[0]), email: p[0], expires: '9e15' }); });
-    s.setSetting('preparedBy', 'FINANCE OFFICER'); s.setSetting('nextCv', '327');
+    [['Gasoline allowance', '2000', 'week', 'gasoline'], ['Housing allowance', '9000', 'month', 'housing'], ['Marketplace rental', '40000', 'month', 'marketplace rental'], ['Cinema rental', '11000', 'sunday', 'cinema'], ['Storage rental', '2500', 'month', 'storage']].forEach(function (b, i) { s.insert('Bills', { id: 'bill' + i, name: b[0], amount: b[1], per: b[2], words: b[3], active: 'yes' }); });
+    s.setSetting('billsFrom', s.today().slice(0, 7)); s.setSetting('preparedBy', 'FINANCE OFFICER'); s.setSetting('nextCv', '327');
     s.form = [{ source: 'CURRENT!183', sent: '2026-01-01', name: 'Sample Member', email: 'member@demo', ministry: 'iSwaat', accountType: 'Worship Services', description: 'Refreshments', type: 'Cash Advance', center: 'Ikthus North (Citymall)', amount: '999', activityDate: s.today(), receipts: '' }];
     var add = function (side, area, unit, kind, type, center, payee, d, a) {
       core.handle('submit', { side: side, area: area, unit: unit, kind: kind, type: type, center: center, payee: payee, description: d, amount: a, activityDate: s.today(), files: type === 'Reimbursement' ? [{ name: 'receipt.png', mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' }] : [] }, 'requester@demo');

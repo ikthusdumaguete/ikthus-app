@@ -4,9 +4,12 @@
 var APP_URL = 'https://ikthusdumaguete.github.io/ikthus-app/';
 var TIME_ZONE = 'Asia/Manila';
 var TABLES = {
-  People: ['id', 'email', 'name', 'roles', 'createdAt'],
+  People: ['id', 'email', 'name', 'roles', 'createdAt', 'pass'],
   Requests: ['id', 'status', 'createdAt', 'payee', 'description', 'amount', 'type', 'center', 'side', 'area', 'unit', 'kind', 'account', 'fund', 'cvNo', 'cvYear', 'cvDate', 'activityDate',
-    'email', 'submittedBy', 'decidedBy', 'decidedAt', 'decisionNote', 'ownApproval', 'releasedOn', 'releasedBy', 'report', 'reportNote', 'actual', 'returned', 'liquidatedAt', 'files', 'formReceipts', 'source', 'auto', 'weeks'],
+    'email', 'submittedBy', 'decidedBy', 'decidedAt', 'decisionNote', 'ownApproval', 'releasedOn', 'releasedBy', 'report', 'reportNote', 'actual', 'returned', 'liquidatedAt', 'files', 'formReceipts', 'source', 'auto', 'weeks', 'bills'],
+  Bills: ['id', 'name', 'amount', 'per', 'words', 'active'],
+  BillMonths: ['id', 'due', 'paid', 'note'],
+  Months: ['id', 'readAt', 'data'],
   Automatic: ['id', 'name', 'payee', 'amount', 'per', 'side', 'area', 'unit', 'center', 'kind', 'account', 'fund', 'nextDate', 'lead', 'active'],
   Log: ['id', 'requestId', 'at', 'who', 'email', 'action', 'note'],
   Sessions: ['id', 'email', 'expires'],
@@ -37,6 +40,7 @@ function setup() {
   if (typeof PRIVATE_SETUP !== 'undefined') {
     Object.keys(PRIVATE_SETUP.settings || {}).forEach(function (k) { if (!store.setting(k)) store.setSetting(k, PRIVATE_SETUP.settings[k]); });
     if (!store.list('Automatic').length) (PRIVATE_SETUP.automatic || []).forEach(function (a) { store.insert('Automatic', Object.assign({ id: store.uid(), active: 'yes', center: 'N/A', fund: 'General Fund' }, a)); });
+    if (!store.list('Bills').length) (PRIVATE_SETUP.bills || []).forEach(function (b) { store.insert('Bills', Object.assign({ id: store.uid(), active: 'yes' }, b)); });
   }
   if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'everyMorning'; })) ScriptApp.newTrigger('everyMorning').timeBased().everyDays(1).atHour(5).create();
   if (!store.setting('formSince')) store.setSetting('formSince', '2026-12-22');
@@ -135,7 +139,7 @@ function googleStore() {
     },
     readFile: function (id) { var b = DriveApp.getFileById(id).getBlob(); return { name: b.getName(), mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) }; },
 
-    writeReport: writeReport,
+    writeReport: writeReport, readReport: readReport,
     formRows: function () {
       var sh = formSheet(store); if (!sh) { var e = new Error('Add the link of the cash disbursement sheet in Settings first.'); e.friendly = true; throw e; }
       var c = formColumns(sh), n = sh.getLastRow() - 1, out = []; if (n < 1) return [];
@@ -205,6 +209,46 @@ function writeReport(e) {
     console.error(err); return { ok: false, message: name + ' did not accept the row: ' + err.message };
   }
   return { ok: true, message: name + ', ' + sh.getName() + ', row ' + row };
+}
+/* Reads one month's report: money in and out without transfers and bank movements, and what each fund has left. */
+function readReport(month) {
+  var names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'], word = names[Number(month.slice(5)) - 1], year = month.slice(0, 4);
+  var name = word + ' ' + year + ' Financial Report', file = newestSheetNamed(name), ss = file && SpreadsheetApp.openById(file.getId());
+  if (!file) { // one file was named without its year
+    file = newestSheetNamed(word + ' Financial Report'); ss = file && SpreadsheetApp.openById(file.getId());
+    if (ss && !ss.getSheets().some(function (s) { return !s.isSheetHidden() && s.getRange(1, 1, 60, 2).getValues().some(function (r) { return r.some(function (v) { return isDate(v) && Utilities.formatDate(v, ss.getSpreadsheetTimeZone(), 'yyyy-MM') === month; }); }); })) file = null;
+  }
+  if (!file) return { ok: false, message: 'There is no file named "' + name + '" in Drive yet.' };
+  var tabs = ss.getSheets().filter(function (s) { return !s.isSheetHidden(); }).map(readTab).filter(Boolean);
+  if (!tabs.length) return { ok: false, message: 'The tables in ' + name + ' could not be read.' };
+  var add = function (key) { var by = {}; tabs.forEach(function (t) { t[key].forEach(function (x) { by[x[0]] = (by[x[0]] || 0) + x[1]; }); }); return Object.keys(by).map(function (k) { return { name: k, amount: Math.round(by[k] * 100) / 100 }; }).sort(function (a, b) { return b.amount - a.amount; }); };
+  var inBy = add('income'), outBy = add('spent'), funds = tabs[tabs.length - 1].funds, sum = function (l, k) { return Math.round(l.reduce(function (a, x) { return a + x[k]; }, 0) * 100) / 100; };
+  var gen = funds.filter(function (f) { return /^general fund/i.test(f.name); })[0];
+  return { ok: true, name: file.getName(), url: file.getUrl(), money_in: sum(inBy, 'amount'), money_out: sum(outBy, 'amount'), inBy: inBy, outBy: outBy, funds: funds, general: gen ? gen.end : null, remaining: sum(funds, 'end') };
+}
+function readTab(sh) {
+  var rows = Math.min(sh.getLastRow(), 75), wide = Math.min(sh.getLastColumn(), 16); if (rows < 10 || wide < 6) return null;
+  var r = sh.getRange(1, 1, rows, wide), v = r.getValues(), f = r.getFormulas(), heads = [], i, j;
+  for (i = 0; i < rows; i++) { var h = v[i].map(function (x) { return String(x).trim().toUpperCase(); }), a = h.indexOf('ACCOUNT'), d = h.indexOf('DESIGNATED FUNDS'); if (a >= 0 && d > a) heads.push({ row: i, account: a, amount: d - 1 }); }
+  if (heads.length < 2) return null;
+  var take = function (head) {
+    var out = []; for (var k = head.row + 1; k < rows; k++) {
+      if (/^=\s*SUM\s*\(/i.test(f[k][head.amount])) break;
+      var n = v[k][head.amount], acc = String(v[k][head.account]).trim(); if (typeof n !== 'number' || !n || /^(transfers?|bank)\b/i.test(acc)) continue;
+      out.push([acc || 'No account', n]);
+    } return out;
+  };
+  var funds = []; for (i = 4; i < rows; i++) for (j = 6; j < wide - 1; j++) if (String(v[i][j]).trim() === 'Ending Balance' && typeof v[i][j + 1] === 'number') {
+    for (var u = i - 1; u >= Math.max(0, i - 5); u--) if (/^Beginning Bal/i.test(String(v[u][j]).trim())) { funds.push({ name: String(v[u - 1][j]).replace(/weekly monitoring/i, '').replace(/\s+/g, ' ').trim(), end: Math.round(v[i][j + 1] * 100) / 100 }); break; }
+  }
+  return { income: take(heads[0]), spent: take(heads[1]), funds: funds };
+}
+
+/* If the passcode is forgotten: choose this function in the script editor and press Run. It signs the account out everywhere. */
+function resetPasscode() {
+  var st = googleStore(), me = Session.getEffectiveUser().getEmail().toLowerCase();
+  st.lock(function () { st.list('People').filter(function (p) { return p.email === me; }).forEach(function (p) { st.update('People', p.id, { pass: '' }); }); st.list('Sessions').filter(function (s) { return s.email === me; }).forEach(function (s) { st.remove('Sessions', s.id); }); });
+  console.log('The passcode of ' + me + ' was removed. Sign in and set a new one.');
 }
 /* The dropdown's own spelling of a value, when only spaces or capitals differ. */
 function allowed(cell, value) {
